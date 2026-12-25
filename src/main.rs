@@ -1,17 +1,32 @@
 mod agent;
 mod client;
+mod context;
+mod ctx;
+mod session;
 mod tools;
 
 use agent::Agent;
+use session::Session;
+use std::env;
 use std::error::Error;
 use std::io::{self, Write};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let auto_yes = std::env::args().any(|arg| arg == "--yes" || arg == "-y");
-    let client = client::Client::from_env()?;
-    let mut agent = Agent::new(client, auto_yes);
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("ctx") {
+        std::process::exit(ctx::run(&args[1..]));
+    }
 
-    println!("light · modelo: {}\n/exit para salir\n", agent.model());
+    let auto_yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
+    let client = client::Client::from_env()?;
+    let session = Session::create()?;
+    println!(
+        "light · modelo: {} · sesión: {}\n/exit para salir\n",
+        client.model,
+        session.dir().display()
+    );
+    let mut agent = Agent::new(client, session, auto_yes);
+
     loop {
         print!("Tú: ");
         io::stdout().flush()?;
