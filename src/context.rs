@@ -10,6 +10,14 @@ pub enum Op {
     Summarize { ids: Vec<u64>, text: String },
 }
 
+impl Op {
+    pub fn ids(&self) -> &[u64] {
+        match self {
+            Op::Drop { ids } | Op::Summarize { ids, .. } => ids,
+        }
+    }
+}
+
 struct Group {
     id: u64,
     messages: Vec<Value>,

@@ -53,16 +53,20 @@ impl Session {
     }
 
     pub fn take_ops(&self) -> Vec<Op> {
-        let path = self.dir.join("ops.jsonl");
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Vec::new();
-        };
-        if text.is_empty() {
-            return Vec::new();
+        let ops = queued_ops(&self.dir);
+        if !ops.is_empty() {
+            let _ = fs::write(self.dir.join("ops.jsonl"), "");
         }
-        let _ = fs::write(&path, "");
-        text.lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
+        ops
     }
+}
+
+pub fn queued_ops(dir: &Path) -> Vec<Op> {
+    fs::read_to_string(dir.join("ops.jsonl"))
+        .map(|text| {
+            text.lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
