@@ -55,6 +55,10 @@ impl Context {
             .collect()
     }
 
+    pub fn tokens(&self) -> usize {
+        self.groups.iter().map(Group::tokens).sum()
+    }
+
     pub fn remove_from(&mut self, id: u64) {
         self.groups.retain(|group| group.id < id);
     }

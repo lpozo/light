@@ -10,6 +10,11 @@ pub struct Client {
     pub model: String,
 }
 
+pub struct Reply {
+    pub message: Value,
+    pub cost: f64,
+}
+
 impl Client {
     pub fn from_env() -> Result<Self, Box<dyn Error>> {
         let (base_url, api_key, default_model) = match env::var("OPENROUTER_API_KEY") {
@@ -34,7 +39,7 @@ impl Client {
         })
     }
 
-    pub fn chat(&self, messages: &[Value], tools: &[Value]) -> Result<Value, Box<dyn Error>> {
+    pub fn chat(&self, messages: &[Value], tools: &[Value]) -> Result<Reply, Box<dyn Error>> {
         let mut body = json!({ "model": self.model, "messages": messages });
         if !tools.is_empty() {
             body["tools"] = Value::Array(tools.to_vec());
@@ -55,6 +60,9 @@ impl Client {
         if message.is_null() {
             return Err(format!("respuesta inesperada: {value}").into());
         }
-        Ok(message)
+        Ok(Reply {
+            message,
+            cost: value["usage"]["cost"].as_f64().unwrap_or(0.0),
+        })
     }
 }
