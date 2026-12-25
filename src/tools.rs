@@ -1,0 +1,111 @@
+use serde_json::{Value, json};
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const MAX_OUTPUT: usize = 10_000;
+
+pub fn bash_tool() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "description": "Run a shell command on the user's machine and return stdout, stderr and the exit code. Each call starts a fresh shell in the launch directory; state does not persist.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "Command to run." }
+                },
+                "required": ["command"]
+            }
+        }
+    })
+}
+
+pub fn run_bash(command: &str, timeout: Duration) -> String {
+    let mut child = match Command::new("bash")
+        .arg("-c")
+        .arg(command)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(err) => return format!("No se pudo iniciar bash: {err}"),
+    };
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    let out_reader = thread::spawn(move || read_all(stdout));
+    let err_reader = thread::spawn(move || read_all(stderr));
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return format!("Timed out after {}s.", timeout.as_secs());
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(err) => return format!("Error esperando al comando: {err}"),
+        }
+    };
+
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    let mut output = stdout;
+    if !stderr.is_empty() {
+        output.push_str("\n[stderr]\n");
+        output.push_str(&stderr);
+    }
+    let truncated = output.chars().count() > MAX_OUTPUT;
+    let mut output: String = output.chars().take(MAX_OUTPUT).collect();
+    if truncated {
+        output.push_str("\n[truncated]");
+    }
+    let code = status
+        .code()
+        .map_or("signal".to_string(), |c| c.to_string());
+    format!("{output}\n[exit {code}]").trim_start().to_string()
+}
+
+fn read_all<R: Read>(mut reader: R) -> String {
+    let mut bytes = Vec::new();
+    let _ = reader.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn captures_stdout_and_exit_code() {
+        let out = run_bash("echo hola", TIMEOUT);
+        assert!(out.starts_with("hola"));
+        assert!(out.ends_with("[exit 0]"));
+    }
+
+    #[test]
+    fn captures_stderr_and_failure_code() {
+        let out = run_bash("echo fallo >&2; exit 3", TIMEOUT);
+        assert!(out.contains("[stderr]\nfallo"));
+        assert!(out.ends_with("[exit 3]"));
+    }
+
+    #[test]
+    fn kills_commands_that_exceed_the_timeout() {
+        let out = run_bash("sleep 10", Duration::from_secs(1));
+        assert_eq!(out, "Timed out after 1s.");
+    }
+
+    #[test]
+    fn truncates_large_output() {
+        let out = run_bash("head -c 20000 /dev/zero | tr '\\0' a", TIMEOUT);
+        assert!(out.ends_with("[truncated]\n[exit 0]"));
+    }
+}

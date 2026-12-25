@@ -1,16 +1,17 @@
+mod agent;
 mod client;
+mod tools;
 
-use serde_json::json;
+use agent::Agent;
 use std::error::Error;
 use std::io::{self, Write};
 
-const SYSTEM_PROMPT: &str = "Eres un asistente útil y conciso. Responde en el idioma del usuario.";
-
 fn main() -> Result<(), Box<dyn Error>> {
+    let auto_yes = std::env::args().any(|arg| arg == "--yes" || arg == "-y");
     let client = client::Client::from_env()?;
-    let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
+    let mut agent = Agent::new(client, auto_yes);
 
-    println!("light · modelo: {}\n/exit para salir\n", client.model);
+    println!("light · modelo: {}\n/exit para salir\n", agent.model());
     loop {
         print!("Tú: ");
         io::stdout().flush()?;
@@ -28,19 +29,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             break;
         }
 
-        messages.push(json!({ "role": "user", "content": line }));
-        match client.chat(&messages) {
-            Ok(message) => {
-                println!(
-                    "\nAsistente: {}\n",
-                    message["content"].as_str().unwrap_or_default()
-                );
-                messages.push(message);
-            }
-            Err(err) => {
-                eprintln!("Error: {err}");
-                messages.pop();
-            }
+        match agent.turn(line) {
+            Ok(text) => println!("\nAsistente: {text}\n"),
+            Err(err) => eprintln!("Error: {err}"),
         }
     }
     Ok(())
