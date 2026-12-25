@@ -25,7 +25,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         client.model,
         session.dir().display()
     );
-    let mut agent = Agent::new(client, session, auto_yes);
+    let context_limit = env::var("LIGHT_CTX_LIMIT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(200_000);
+    let mut agent = Agent::new(client, session, auto_yes, context_limit);
 
     loop {
         print!("Tú: ");
@@ -45,7 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
 
         match agent.turn(line) {
-            Ok(text) => println!("\nAsistente: {text}\n"),
+            Ok(text) => println!("\nAsistente: {text}\n[{}]\n", agent.budget()),
             Err(err) => eprintln!("Error: {err}"),
         }
     }

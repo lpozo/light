@@ -9,6 +9,7 @@ const USAGE: &str = "usage:
   ctx list                               groups in context (id, size, preview)
   ctx drop <id> [<id> ...]               remove groups from context
   ctx summarize <id> [<id> ...] -- TEXT  replace groups with a summary you write
+  ctx budget                             elapsed time, spend and context usage
 ";
 
 pub fn run(args: &[String]) -> i32 {
@@ -22,6 +23,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     match command.as_str() {
         "list" => list(&dir),
+        "budget" => budget(&dir),
         "drop" => match parse_ids(rest) {
             Some(ids) => queue(&dir, &Op::Drop { ids }),
             None => usage_error(),
@@ -50,11 +52,23 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn list(dir: &Path) -> i32 {
-    let Some(state) = fs::read_to_string(dir.join("state.json"))
+fn read_state(dir: &Path) -> Option<Value> {
+    fs::read_to_string(dir.join("state.json"))
         .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
+fn budget(dir: &Path) -> i32 {
+    let Some(state) = read_state(dir) else {
+        eprintln!("ctx: no state available yet");
+        return 1;
+    };
+    println!("{}", state["budget"].as_str().unwrap_or_default());
+    0
+}
+
+fn list(dir: &Path) -> i32 {
+    let Some(state) = read_state(dir) else {
         eprintln!("ctx: no state available yet");
         return 1;
     };

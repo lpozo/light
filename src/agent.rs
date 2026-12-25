@@ -5,7 +5,7 @@ use crate::tools::{bash_tool, run_bash};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io::{self, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SYSTEM_PROMPT: &str = "You are a personal assistant running in the user's terminal. \
 Your only tool is bash, which runs shell commands on the user's machine. Use it to read and write \
@@ -18,6 +18,10 @@ You manage your own context window with the `ctx` command, available from bash:
 - `ctx summarize <id> ... -- <summary>` replaces groups with a summary you write. Keep it factual \
 and complete enough to keep working.
 
+Each request ends with a [budget] line showing elapsed time, spend and context usage. Check it: when \
+context is nearly full, summarize or drop old groups; when time or spend is high, wrap up with what \
+you have.
+
 Ask before anything destructive (deleting, overwriting, sending data, pushing code). When the task \
 is done, reply to the user without calling a tool.";
 
@@ -29,16 +33,33 @@ pub struct Agent {
     session: Session,
     context: Context,
     auto_yes: bool,
+    context_limit: usize,
+    started: Instant,
+    spend: f64,
 }
 
 impl Agent {
-    pub fn new(client: Client, session: Session, auto_yes: bool) -> Self {
+    pub fn new(client: Client, session: Session, auto_yes: bool, context_limit: usize) -> Self {
         Self {
             client,
             session,
             context: Context::default(),
             auto_yes,
+            context_limit,
+            started: Instant::now(),
+            spend: 0.0,
         }
+    }
+
+    pub fn budget(&self) -> String {
+        let used = self.context.tokens() + SYSTEM_PROMPT.len() / 4;
+        let percent = used as f64 * 100.0 / self.context_limit as f64;
+        format!(
+            "elapsed {}s · spend ${:.4} · context {used}/{} tokens ({percent:.1}%)",
+            self.started.elapsed().as_secs(),
+            self.spend,
+            self.context_limit
+        )
     }
 
     pub fn turn(&mut self, input: &str) -> Result<String, Box<dyn Error>> {
@@ -88,11 +109,22 @@ impl Agent {
         }
     }
 
-    fn complete(&self) -> Result<Value, Box<dyn Error>> {
+    fn complete(&mut self) -> Result<Value, Box<dyn Error>> {
+        let budget = self.budget();
         let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
         messages.extend(self.context.messages());
-        self.session.write_state(&self.context.describe())?;
-        self.client.chat(&messages, &[bash_tool()])
+        if let Some(last) = messages.last_mut() {
+            let content = last["content"].as_str().unwrap_or_default();
+            last["content"] = json!(format!("{content}\n\n[budget] {budget}"));
+        }
+
+        let mut state = self.context.describe();
+        state["budget"] = json!(budget);
+        self.session.write_state(&state)?;
+
+        let reply = self.client.chat(&messages, &[bash_tool()])?;
+        self.spend += reply.cost;
+        Ok(reply.message)
     }
 
     fn execute(&self, call: &Value) -> String {
@@ -130,4 +162,20 @@ fn confirm() -> bool {
             answer.trim().to_lowercase().as_str(),
             "s" | "si" | "sí" | "y" | "yes"
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_reports_spend_and_context_usage() {
+        let client = Client::from_env().unwrap();
+        let session = Session::create().unwrap();
+        let mut agent = Agent::new(client, session, true, 1000);
+        agent.spend = 0.0123;
+        let budget = agent.budget();
+        assert!(budget.contains("spend $0.0123"), "{budget}");
+        assert!(budget.contains("/1000 tokens"), "{budget}");
+    }
 }
