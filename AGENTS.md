@@ -16,13 +16,16 @@ Guía para agentes de código que trabajen en este repositorio.
 
 ```
 src/
-  main.rs      punto de entrada: REPL o subcomando `ctx`
+  main.rs      punto de entrada: REPL, o subcomando `ctx` si se invoca como `light ctx`
   client.rs    cliente HTTP para /chat/completions
-  agent.rs     bucle del agente, herramientas y presupuesto
+  agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
   context.rs   grupos de contexto y operaciones drop/summarize
-  session.rs   directorio de sesión, state.json, ops.jsonl, bin/ctx
+  ctx.rs       subcomando `ctx` que el modelo invoca desde bash
+  session.rs   directorio de sesión, state.json, ops.jsonl y bin/ctx
   tools.rs     definición y ejecución de la herramienta bash
 ```
+
+El modelo usa `ctx` a través del script `bin/ctx` de la sesión, que ejecuta el propio binario con el subcomando `ctx`. Los dos procesos se comunican por archivos dentro del directorio de sesión.
 
 Los módulos se añaden por fases (ver más abajo). Si un módulo aún no existe, no lo crees por adelantado.
 
