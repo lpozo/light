@@ -34,8 +34,11 @@ impl Client {
         })
     }
 
-    pub fn chat(&self, messages: &[Value]) -> Result<Value, Box<dyn Error>> {
-        let body = json!({ "model": self.model, "messages": messages });
+    pub fn chat(&self, messages: &[Value], tools: &[Value]) -> Result<Value, Box<dyn Error>> {
+        let mut body = json!({ "model": self.model, "messages": messages });
+        if !tools.is_empty() {
+            body["tools"] = Value::Array(tools.to_vec());
+        }
         let response = self
             .http
             .post(format!("{}/chat/completions", self.base_url))
