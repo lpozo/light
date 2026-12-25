@@ -13,7 +13,7 @@ files, search, run programs and inspect the system. Work in small steps: run one
 result, then decide the next step. Reply to the user in their language.
 
 You manage your own context window with the `ctx` command, available from bash:
-- `ctx list` shows the context groups with their ids and sizes.
+- `ctx list` shows the context groups with their ids and sizes, plus changes you queued that apply before your next step.
 - `ctx drop <id> ...` removes groups you no longer need.
 - `ctx summarize <id> ... -- <summary>` replaces groups with a summary you write. Keep it factual \
 and complete enough to keep working.

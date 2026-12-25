@@ -1,4 +1,5 @@
 use crate::context::Op;
+use crate::session::queued_ops;
 use serde_json::Value;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -72,13 +73,24 @@ fn list(dir: &Path) -> i32 {
         eprintln!("ctx: no state available yet");
         return 1;
     };
+    let pending = queued_ops(dir);
+    let removed: Vec<u64> = pending.iter().flat_map(|op| op.ids().to_vec()).collect();
     for group in state["groups"].as_array().into_iter().flatten() {
+        if removed.contains(&group["id"].as_u64().unwrap_or_default()) {
+            continue;
+        }
         println!(
             "{}\t~{} tokens\t{}",
             group["id"],
             group["tokens"],
             group["preview"].as_str().unwrap_or_default()
         );
+    }
+    for op in &pending {
+        match op {
+            Op::Drop { ids } => println!("pending: drop {ids:?}"),
+            Op::Summarize { ids, .. } => println!("pending: summarize {ids:?}"),
+        }
     }
     0
 }
