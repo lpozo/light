@@ -1,0 +1,68 @@
+use crate::context::Op;
+use serde_json::Value;
+use std::env;
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub struct Session {
+    dir: PathBuf,
+}
+
+impl Session {
+    pub fn create() -> io::Result<Self> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = env::temp_dir().join(format!("light-{}-{nanos}", std::process::id()));
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin)?;
+        fs::write(dir.join("ops.jsonl"), "")?;
+
+        let script = bin.join("ctx");
+        let exe = env::current_exe()?;
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        fs::write(&script, format!("#!/bin/sh\nexec {quoted} ctx \"$@\"\n"))?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+
+        Ok(Self { dir })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn env(&self) -> Vec<(String, String)> {
+        let path = env::var("PATH").unwrap_or_default();
+        vec![
+            (
+                "PATH".to_string(),
+                format!("{}:{path}", self.dir.join("bin").display()),
+            ),
+            (
+                "LIGHT_SESSION_DIR".to_string(),
+                self.dir.display().to_string(),
+            ),
+        ]
+    }
+
+    pub fn write_state(&self, state: &Value) -> io::Result<()> {
+        fs::write(self.dir.join("state.json"), state.to_string())
+    }
+
+    pub fn take_ops(&self) -> Vec<Op> {
+        let path = self.dir.join("ops.jsonl");
+        let Ok(text) = fs::read_to_string(&path) else {
+            return Vec::new();
+        };
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let _ = fs::write(&path, "");
+        text.lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+}
