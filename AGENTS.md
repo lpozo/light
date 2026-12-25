@@ -1,0 +1,67 @@
+# AGENTS.md
+
+Guía para agentes de código que trabajen en este repositorio.
+
+## Qué es light
+
+`light` es un harness mínimo de asistente personal en terminal, escrito en Rust.
+
+- Una sola herramienta para el modelo: `bash`.
+- Prompt de sistema corto (~200 palabras).
+- El modelo gestiona su propio contexto mediante el comando `ctx`.
+- Presupuesto visible en cada turno: tiempo transcurrido, coste en USD y uso de la ventana de contexto.
+- Compatible con cualquier API OpenAI-compatible: OpenRouter si hay `OPENROUTER_API_KEY`, o Ollama local en otro caso.
+
+## Estructura
+
+```
+src/
+  main.rs      punto de entrada: REPL o subcomando `ctx`
+  client.rs    cliente HTTP para /chat/completions
+  agent.rs     bucle del agente, herramientas y presupuesto
+  context.rs   grupos de contexto y operaciones drop/summarize
+  session.rs   directorio de sesión, state.json, ops.jsonl, bin/ctx
+  tools.rs     definición y ejecución de la herramienta bash
+```
+
+Los módulos se añaden por fases (ver más abajo). Si un módulo aún no existe, no lo crees por adelantado.
+
+## Comandos
+
+```sh
+cargo build            # compilar
+cargo run              # arrancar el REPL
+cargo run -- --yes     # arrancar sin confirmación para bash
+cargo test            # tests unitarios
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
+
+Variables de entorno:
+
+- `OPENROUTER_API_KEY`: usa OpenRouter.
+- `LIGHT_MODEL`: modelo a usar.
+- `LIGHT_BASE_URL`: URL base de la API (por defecto Ollama en `http://localhost:11434/v1`).
+- `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
+
+## Convenciones
+
+- Rust edición 2024. Código y nombres en inglés; las cadenas que ve el usuario pueden estar en español.
+- Errores: `Result<T, Box<dyn std::error::Error>>`. No introducir `anyhow` ni `thiserror` sin motivo.
+- Dependencias mínimas. Cualquier crate nuevo debe justificarse en el mensaje de commit.
+- No añadir comentarios salvo que expliquen algo no evidente en el código.
+- Antes de cada commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` y `cargo test` deben pasar.
+- Antes de escribir código que use un crate externo, consulta su documentación actual (Context7).
+
+## Git
+
+- `main` solo recibe merges de fases completadas.
+- Cada fase vive en una rama `phase-N-nombre`, con uno o varios commits atómicos.
+- Se integra en `main` con `git merge --no-ff`, para que cada fase quede visible en el historial.
+- Mensajes de commit en formato conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`), en inglés.
+- No reescribir historia publicada ni hacer force push sin confirmación.
+
+## Seguridad
+
+- Nunca registrar ni commitear claves de API.
+- La herramienta `bash` ejecuta comandos reales en la máquina del usuario. Mantén la confirmación por defecto; solo `ctx` se aprueba automáticamente.
