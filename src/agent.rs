@@ -3,6 +3,7 @@ use crate::client::Client;
 use crate::context::Context;
 use crate::mcp::Mcp;
 use crate::session::Session;
+use crate::skills::{self, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
@@ -57,6 +58,7 @@ pub struct Agent {
     mcp: Mcp,
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
+    system: String,
 }
 
 impl Agent {
@@ -66,9 +68,11 @@ impl Agent {
         auto_yes: bool,
         context_limit: usize,
         mcp: Mcp,
+        skills: &[Skill],
     ) -> Self {
         let mut tools = vec![bash_tool()];
         tools.extend(mcp.definitions());
+        let system = format!("{SYSTEM_PROMPT}{}", skills::index(skills));
         Self {
             client,
             session,
@@ -80,6 +84,7 @@ impl Agent {
             mcp,
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
+            system,
         }
     }
 
@@ -91,7 +96,7 @@ impl Agent {
         Budget {
             elapsed_secs: self.started.elapsed().as_secs(),
             spend: self.spend,
-            used_tokens: self.context.tokens() + SYSTEM_PROMPT.len() / 4,
+            used_tokens: self.context.tokens() + self.system.len() / 4,
             limit_tokens: self.context_limit,
         }
     }
@@ -159,7 +164,7 @@ impl Agent {
 
     fn complete(&mut self, ui: &mut dyn Ui) -> Result<Value, Box<dyn Error>> {
         let budget = self.budget().to_string();
-        let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
+        let mut messages = vec![json!({ "role": "system", "content": self.system })];
         messages.extend(self.context.messages());
         if let Some(last) = messages.last_mut() {
             let content = last["content"].as_str().unwrap_or_default();
@@ -237,7 +242,7 @@ mod tests {
     fn budget_reports_spend_and_context_limit() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
-        let mut agent = Agent::new(client, session, true, 1000, Mcp::default());
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), &[]);
         agent.spend = 0.0123;
         let budget = agent.budget();
         assert_eq!(budget.limit_tokens, 1000);
@@ -248,7 +253,7 @@ mod tests {
     fn clear_drops_the_conversation() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
-        let mut agent = Agent::new(client, session, true, 1000, Mcp::default());
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), &[]);
         agent
             .context
             .add(vec![json!({ "role": "user", "content": "hola" })]);

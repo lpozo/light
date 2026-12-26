@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::markdown;
+use crate::skills::{self, Expanded, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -25,8 +26,10 @@ const HELP: &str = "Atajos:
   Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
   /clear  borra la conversación y el contexto del modelo
-  /help   muestra esta ayuda
-  /exit   sale";
+  /skills           lista los skills disponibles
+  /skill <nombre>   usa un skill, con una tarea opcional
+  /help             muestra esta ayuda
+  /exit             sale";
 
 pub struct Info {
     pub model: String,
@@ -34,6 +37,7 @@ pub struct Info {
     pub mcp_servers: usize,
     pub mcp_tools: usize,
     pub warnings: Vec<String>,
+    pub skills: Vec<Skill>,
 }
 
 enum Request {
@@ -313,16 +317,28 @@ impl App {
         }
         self.set_composer("");
         self.history_pos = None;
-        if text.starts_with('/') {
-            self.command(&text);
-            return;
-        }
+        let message = match skills::expand(&text, &self.info.skills) {
+            Some(Expanded::List(list)) => {
+                self.push(Kind::Info, list);
+                return;
+            }
+            Some(Expanded::Error(err)) => {
+                self.push(Kind::Error, err);
+                return;
+            }
+            Some(Expanded::Turn(message)) => message,
+            None if text.starts_with('/') => {
+                self.command(&text);
+                return;
+            }
+            None => text.clone(),
+        };
         self.history.push(text.clone());
-        self.push(Kind::User, text.clone());
+        self.push(Kind::User, text);
         self.scroll = 0;
         self.busy = true;
         self.cancel.store(false, Ordering::SeqCst);
-        let _ = self.requests.send(Request::Turn(text));
+        let _ = self.requests.send(Request::Turn(message));
     }
 
     fn command(&mut self, text: &str) {
@@ -672,6 +688,7 @@ mod tests {
             mcp_servers: 0,
             mcp_tools: 0,
             warnings: Vec::new(),
+            skills: Vec::new(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         (

@@ -6,12 +6,14 @@ mod ctx;
 mod markdown;
 mod mcp;
 mod session;
+mod skills;
 mod tools;
 mod tui;
 mod ui;
 
 use agent::Agent;
 use session::Session;
+use skills::Expanded;
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
@@ -37,14 +39,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(200_000);
+    let skills = skills::discover(&skills::default_dirs());
     let info = tui::Info {
         model: client.model.clone(),
         session_dir: session.dir().display().to_string(),
         mcp_servers: mcp.server_count(),
         mcp_tools: mcp.tool_count(),
         warnings,
+        skills: skills.clone(),
     };
-    let agent = Agent::new(client, session, auto_yes, context_limit, mcp);
+    let agent = Agent::new(client, session, auto_yes, context_limit, mcp, &skills);
 
     if plain {
         run_plain(agent, info)?;
@@ -88,9 +92,22 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             break;
         }
 
+        let message = match skills::expand(line, &info.skills) {
+            Some(Expanded::List(text)) => {
+                println!("{text}\n");
+                continue;
+            }
+            Some(Expanded::Error(text)) => {
+                eprintln!("{text}\n");
+                continue;
+            }
+            Some(Expanded::Turn(message)) => message,
+            None => line.to_string(),
+        };
+
         print!("\nAsistente: ");
         io::stdout().flush()?;
-        match agent.turn(line, &mut ui) {
+        match agent.turn(&message, &mut ui) {
             Ok(_) => println!("\n[{}]\n", agent.budget()),
             Err(err) => eprintln!("\nError: {err}"),
         }

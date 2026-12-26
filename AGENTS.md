@@ -21,6 +21,7 @@ src/
   agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
   budget.rs    presupuesto (tiempo, coste, tokens) y su formato
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
+  skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
   tui.rs       interfaz ratatui: hilo trabajador, transcripción, compositor y aprobaciones
   ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
   context.rs   grupos de contexto y operaciones drop/summarize
