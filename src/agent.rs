@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn skills_index_is_sent_only_when_enabled() {
-        let client = Client::from_env().unwrap();
+        let client = Client::for_tests();
         let session = Session::create().unwrap();
         let skill = Skill {
             name: "demo".to_string(),
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn compact_without_history_does_not_call_the_model() {
-        let client = Client::from_env().unwrap();
+        let client = Client::for_tests();
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         let summary = agent.compact(&mut PlainUi).unwrap();
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn new_conversation_resets_context_and_spend() {
-        let client = Client::from_env().unwrap();
+        let client = Client::for_tests();
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent.spend = 0.5;
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn budget_reports_spend_and_context_limit() {
-        let client = Client::from_env().unwrap();
+        let client = Client::for_tests();
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent.spend = 0.0123;
@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn clear_drops_the_conversation() {
-        let client = Client::from_env().unwrap();
+        let client = Client::for_tests();
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent

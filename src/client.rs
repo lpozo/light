@@ -1,16 +1,36 @@
 use crate::agent::Cancelled;
+use crate::providers::{self, ProviderConfig};
+use reqwest::blocking::RequestBuilder;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+enum Auth {
+    None,
+    Key(String),
+    Missing(String),
+}
+
 struct Provider {
-    name: &'static str,
+    name: String,
     base_url: String,
-    api_key: String,
+    auth: Auth,
+    default_model: String,
+}
+
+impl Provider {
+    fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder, String> {
+        match &self.auth {
+            Auth::None => Ok(request),
+            Auth::Key(key) => Ok(request.bearer_auth(key)),
+            Auth::Missing(var) => Err(format!("falta la variable de entorno {var}")),
+        }
+    }
 }
 
 pub struct Client {
@@ -18,6 +38,7 @@ pub struct Client {
     providers: Vec<Provider>,
     active: usize,
     pub model: String,
+    state_path: Option<PathBuf>,
 }
 
 pub struct Reply {
@@ -26,40 +47,82 @@ pub struct Reply {
 }
 
 impl Client {
-    pub fn from_env() -> Result<Self, Box<dyn Error>> {
-        let mut providers = vec![Provider {
-            name: "ollama",
-            base_url: "http://localhost:11434/v1".to_string(),
-            api_key: "ollama".to_string(),
-        }];
-        if let Ok(key) = env::var("OPENROUTER_API_KEY") {
-            providers.push(Provider {
-                name: "openrouter",
-                base_url: "https://openrouter.ai/api/v1".to_string(),
-                api_key: key,
-            });
+    pub fn load() -> Result<Self, String> {
+        let config = providers::config_path()
+            .ok_or("No se encuentra HOME; define LIGHT_PROVIDERS_CONFIG.")?;
+        let configs = providers::load_providers(&config)?;
+        let state_path = providers::state_path();
+        let saved = state_path.as_deref().and_then(providers::load_state);
+        Self::new(configs, saved, state_path)
+    }
+
+    fn new(
+        configs: Vec<ProviderConfig>,
+        saved: Option<(String, String)>,
+        state_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        if configs.is_empty() {
+            return Err("No hay proveedores configurados.".to_string());
         }
-        if let Ok(base_url) = env::var("LIGHT_BASE_URL") {
-            providers[0].base_url = base_url;
-        }
+        let providers: Vec<Provider> = configs
+            .into_iter()
+            .map(|config| Provider {
+                auth: match config.api_key_env {
+                    None => Auth::None,
+                    Some(var) => match env::var(&var) {
+                        Ok(key) => Auth::Key(key),
+                        Err(_) => Auth::Missing(var),
+                    },
+                },
+                name: config.name,
+                base_url: config.base_url,
+                default_model: config.model,
+            })
+            .collect();
+        let (active, model) = saved
+            .and_then(|(name, model)| {
+                providers
+                    .iter()
+                    .position(|provider| provider.name == name)
+                    .map(|index| (index, model))
+            })
+            .unwrap_or_else(|| (0, providers[0].default_model.clone()));
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .build()
+            .map_err(|err| err.to_string())?;
         Ok(Self {
-            http: reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(300))
-                .build()?,
+            http,
             providers,
-            active: 0,
-            model: env::var("LIGHT_MODEL").unwrap_or_else(|_| "qwen3.5:latest".to_string()),
+            active,
+            model,
+            state_path,
         })
     }
 
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        Self::new(
+            vec![ProviderConfig {
+                name: "ollama".to_string(),
+                base_url: "http://localhost:11434/v1".to_string(),
+                api_key_env: None,
+                model: "qwen3.5:latest".to_string(),
+            }],
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
     pub fn active_provider(&self) -> &str {
-        self.providers[self.active].name
+        &self.providers[self.active].name
     }
 
     pub fn provider_names(&self) -> Vec<&str> {
         self.providers
             .iter()
-            .map(|provider| provider.name)
+            .map(|provider| provider.name.as_str())
             .collect()
     }
 
@@ -72,6 +135,9 @@ impl Client {
         };
         self.active = index;
         self.model = model.to_string();
+        if let Some(path) = &self.state_path {
+            let _ = providers::save_state(path, provider, model);
+        }
         Ok(())
     }
 
@@ -79,10 +145,8 @@ impl Client {
         let Some(provider) = self.providers.iter().find(|p| p.name == provider) else {
             return Err(format!("no hay proveedor «{provider}»"));
         };
-        let response = self
-            .http
-            .get(format!("{}/models", provider.base_url))
-            .bearer_auth(&provider.api_key)
+        let response = provider
+            .authorize(self.http.get(format!("{}/models", provider.base_url)))?
             .timeout(Duration::from_secs(10))
             .send()
             .map_err(|err| err.to_string())?;
@@ -121,10 +185,11 @@ impl Client {
             body["tools"] = Value::Array(tools.to_vec());
         }
         let provider = &self.providers[self.active];
-        let response = self
-            .http
-            .post(format!("{}/chat/completions", provider.base_url))
-            .bearer_auth(&provider.api_key)
+        let response = provider
+            .authorize(
+                self.http
+                    .post(format!("{}/chat/completions", provider.base_url)),
+            )?
             .json(&body)
             .send()?;
         let status = response.status();

@@ -18,6 +18,8 @@ Guía para agentes de código que trabajen en este repositorio.
 src/
   main.rs      punto de entrada: REPL, o subcomando `ctx` si se invoca como `light ctx`
   client.rs    cliente HTTP para /chat/completions
+  providers.rs configuración de proveedores (providers.json) y último modelo elegido (state.json)
+  models.rs    listado y selección de modelos (/model)
   agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
   budget.rs    presupuesto (tiempo, coste, tokens) y su formato
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
@@ -52,9 +54,8 @@ cargo fmt
 
 Variables de entorno:
 
-- `OPENROUTER_API_KEY`: añade OpenRouter a los proveedores de `/model`. El proveedor por defecto es Ollama.
-- `LIGHT_MODEL`: modelo a usar.
-- `LIGHT_BASE_URL`: URL base de la API (por defecto Ollama en `http://localhost:11434/v1`).
+- Proveedores: `~/.config/light/providers.json` (o `LIGHT_PROVIDERS_CONFIG`). La clave se lee de la variable indicada en `api_key_env`; nunca se asume ningún proveedor ni clave.
+- Último proveedor y modelo elegidos: `~/.config/light/state.json`, usado al arrancar.
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
 - `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
 
