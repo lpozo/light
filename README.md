@@ -17,22 +17,21 @@ cargo run -- --skills           # arranca con todos los skills activados para el
 cargo run -- --skills=local     # arranca solo con los skills locales (también: global)
 ```
 
-Con OpenRouter:
+Por defecto usa Ollama en `http://localhost:11434/v1`. Para OpenRouter, define la clave y cambia de proveedor con `/model`:
 
 ```sh
 export OPENROUTER_API_KEY=...
 cargo run
 ```
 
-Sin `OPENROUTER_API_KEY` usa Ollama en `http://localhost:11434/v1`.
 
 ### Variables de entorno
 
 | Variable | Por defecto | Descripción |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | — | Si está definida, OpenRouter es el proveedor activo al arrancar. Ollama siempre está disponible. |
-| `LIGHT_MODEL` | `~anthropic/claude-haiku-latest` (OpenRouter) o `qwen3.5:latest` (Ollama) | Modelo a usar. |
-| `LIGHT_BASE_URL` | según proveedor | URL base del proveedor activo al arrancar, compatible con OpenAI. |
+| `OPENROUTER_API_KEY` | — | Si está definida, OpenRouter queda disponible en `/model`. El proveedor por defecto es Ollama. |
+| `LIGHT_MODEL` | `qwen3.5:latest` | Modelo a usar al arrancar, con el proveedor por defecto (Ollama). |
+| `LIGHT_BASE_URL` | `http://localhost:11434/v1` | URL base de Ollama, compatible con OpenAI. |
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |
