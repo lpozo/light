@@ -3,7 +3,7 @@ use crate::client::Client;
 use crate::context::Context;
 use crate::mcp::Mcp;
 use crate::session::Session;
-use crate::skills::{self, Skill};
+use crate::skills::{self, Scope, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
@@ -64,7 +64,7 @@ pub struct Agent {
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
     skills: Vec<Skill>,
-    skills_on: bool,
+    skills_scope: Scope,
     system: String,
 }
 
@@ -91,19 +91,19 @@ impl Agent {
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
             skills,
-            skills_on: false,
+            skills_scope: Scope::Off,
             system: SYSTEM_PROMPT.to_string(),
         }
     }
 
-    pub fn skills_enabled(&self) -> bool {
-        self.skills_on
+    pub fn skills_scope(&self) -> Scope {
+        self.skills_scope
     }
 
-    pub fn set_skills(&mut self, on: bool) {
-        self.skills_on = on;
-        self.system = if on {
-            format!("{SYSTEM_PROMPT}{}", skills::index(&self.skills))
+    pub fn set_skills(&mut self, scope: Scope) {
+        self.skills_scope = scope;
+        self.system = if scope.enabled() {
+            format!("{SYSTEM_PROMPT}{}", skills::index(&self.skills, scope))
         } else {
             SYSTEM_PROMPT.to_string()
         };
@@ -309,13 +309,14 @@ mod tests {
             description: "Haz algo".to_string(),
             path: "/skills/demo/SKILL.md".into(),
             model_invocable: true,
+            origin: crate::skills::Origin::Global,
         };
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), vec![skill]);
-        assert!(!agent.skills_enabled());
+        assert_eq!(agent.skills_scope(), Scope::Off);
         assert!(!agent.system.contains("# Skills"));
-        agent.set_skills(true);
+        agent.set_skills(Scope::All);
         assert!(agent.system.contains("- demo: Haz algo"));
-        agent.set_skills(false);
+        agent.set_skills(Scope::Off);
         assert!(!agent.system.contains("# Skills"));
     }
 
