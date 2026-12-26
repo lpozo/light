@@ -19,7 +19,7 @@ cargo run -- --skills=local     # arranca solo con los skills locales (también:
 
 ### Proveedores
 
-`light` no asume ningún proveedor. Los que uses se declaran en `~/.config/light/providers.json`:
+`light` no asume ningún proveedor. Los añades desde la TUI con `/provider`; si no hay ninguno, el formulario se abre solo al arrancar. Cada uno se guarda en `~/.config/light/providers.json`:
 
 ```json
 {
@@ -34,11 +34,16 @@ cargo run -- --skills=local     # arranca solo con los skills locales (también:
 }
 ```
 
-- `base_url`: URL base compatible con OpenAI.
-- `model`: modelo que se usa la primera vez, cuando todavía no has elegido ninguno.
-- `api_key_env`: nombre de la variable de entorno que contiene la clave. La clave nunca va en el archivo. Si la variable no está definida, el proveedor aparece en `/model` con el motivo.
+El formulario tiene cuatro campos:
 
-Sin este archivo `light` no arranca y muestra un ejemplo. Al arrancar usa el proveedor y modelo que elegiste la última vez, guardados en `~/.config/light/state.json`; si no hay ninguno, usa el primer proveedor del archivo, por orden alfabético.
+- `Nombre`: identificador sin espacios. Si ya existe, se sustituye.
+- `URL base`: URL compatible con OpenAI.
+- `Modelo`: modelo que se usa al elegir el proveedor.
+- `Variable de la clave` (opcional): nombre de la variable de entorno que contiene la clave, por ejemplo `OPENROUTER_API_KEY`.
+
+La clave nunca se escribe en `light`. El formulario solo pide el nombre de la variable y te avisa si no está definida. Expórtala en tu shell (`export OPENROUTER_API_KEY=...`) y reinicia `light`. Un proveedor sin su variable aparece en `/model` con el motivo.
+
+Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.config/light/state.json`. Si no hay ninguno, usa el primer proveedor del archivo, por orden alfabético. Con `--plain` no hay formulario: `/provider` indica dónde está el archivo.
 
 ### Variables de entorno
 
@@ -85,6 +90,7 @@ Comandos:
 - `/skills on [global|local|all]`: activa los skills para el modelo durante la sesión. Sin ámbito activa todos.
 - `/skills off`: desactiva los skills para el modelo.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
+- `/provider`: abre el formulario para añadir o sustituir un proveedor.
 - `/help`: muestra los atajos y los comandos.
 - `/exit` (o `/quit`): sale del programa.
 
