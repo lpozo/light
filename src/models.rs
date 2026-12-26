@@ -3,11 +3,45 @@ use crate::client::Client;
 const LIST_LIMIT: usize = 20;
 const MATCH_LIMIT: usize = 30;
 
+#[derive(Clone, PartialEq)]
+pub struct Choice {
+    pub provider: String,
+    pub model: String,
+}
+
+pub struct Catalog {
+    pub choices: Vec<Choice>,
+    pub notes: Vec<String>,
+    pub active: Choice,
+}
+
+pub fn catalog(client: &Client) -> Catalog {
+    let mut choices = Vec::new();
+    let mut notes = Vec::new();
+    for name in client.provider_names() {
+        match client.models_of(name) {
+            Ok(models) => choices.extend(chat_models(models).into_iter().map(|model| Choice {
+                provider: name.to_string(),
+                model,
+            })),
+            Err(err) => notes.push(format!("{name} no disponible: {err}")),
+        }
+    }
+    Catalog {
+        choices,
+        notes,
+        active: Choice {
+            provider: client.active_provider().to_string(),
+            model: client.model.clone(),
+        },
+    }
+}
+
 pub fn command(client: &mut Client, args: &str) -> String {
     let words: Vec<&str> = args.split_whitespace().collect();
     match words.as_slice() {
         [] => listing(client),
-        [provider, model] => switch(client, provider, model),
+        [provider, model] => select(client, provider, model),
         [text] => find(client, text),
         _ => "Uso: /model [proveedor] [modelo]".to_string(),
     }
@@ -73,7 +107,7 @@ fn find(client: &mut Client, text: &str) -> String {
         });
     if let Some((provider, _)) = exact {
         let provider = provider.clone();
-        return switch(client, &provider, text);
+        return select(client, &provider, text);
     }
 
     let needle = text.to_lowercase();
@@ -103,7 +137,7 @@ fn find(client: &mut Client, text: &str) -> String {
     out
 }
 
-fn switch(client: &mut Client, provider: &str, model: &str) -> String {
+pub fn select(client: &mut Client, provider: &str, model: &str) -> String {
     match client.select(provider, model) {
         Ok(()) => format!("Modelo: {model} ({provider})."),
         Err(err) => err,

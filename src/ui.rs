@@ -1,4 +1,5 @@
 use crate::budget::Budget;
+use crate::models::Catalog;
 use std::io::{self, Write};
 use std::sync::mpsc::{Sender, channel};
 
@@ -44,6 +45,7 @@ pub enum UiMsg {
     Reset { budget: Budget, session_dir: String },
     Info(String),
     Model(String),
+    Catalog(Catalog),
 }
 
 pub enum Outcome {

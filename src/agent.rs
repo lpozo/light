@@ -135,6 +135,14 @@ impl Agent {
         models::command(&mut self.client, args)
     }
 
+    pub fn catalog(&self) -> models::Catalog {
+        models::catalog(&self.client)
+    }
+
+    pub fn select_model(&mut self, provider: &str, model: &str) -> String {
+        models::select(&mut self.client, provider, model)
+    }
+
     pub fn new_conversation(&mut self) -> io::Result<String> {
         self.session = Session::create()?;
         self.context = Context::default();
