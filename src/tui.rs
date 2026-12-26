@@ -26,7 +26,8 @@ const HELP: &str = "Atajos:
   Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
   /clear  borra la conversación y el contexto del modelo
-  /skills           lista los skills disponibles
+  /skills           lista los skills y si el modelo los usa
+  /skills on|off    activa o desactiva los skills para el modelo
   /skill <nombre>   usa un skill, con una tarea opcional
   /help             muestra esta ayuda
   /exit             sale";
@@ -38,11 +39,13 @@ pub struct Info {
     pub mcp_tools: usize,
     pub warnings: Vec<String>,
     pub skills: Vec<Skill>,
+    pub skills_on: bool,
 }
 
 enum Request {
     Turn(String),
     Clear,
+    SetSkills(bool),
 }
 
 enum Kind {
@@ -73,6 +76,7 @@ pub struct App {
     busy: bool,
     cancelling: bool,
     cancel: Arc<AtomicBool>,
+    skills_on: bool,
     tick: usize,
     scroll: usize,
     expand: bool,
@@ -104,6 +108,7 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
         for request in requests {
             match request {
                 Request::Clear => agent.clear(),
+                Request::SetSkills(on) => agent.set_skills(on),
                 Request::Turn(input) => {
                     let mut ui = ChannelUi(events.clone());
                     let outcome = match agent.turn(&input, &mut ui) {
@@ -140,6 +145,7 @@ impl App {
             busy: false,
             cancelling: false,
             cancel,
+            skills_on: info.skills_on,
             tick: 0,
             scroll: 0,
             expand: false,
@@ -317,9 +323,16 @@ impl App {
         }
         self.set_composer("");
         self.history_pos = None;
-        let message = match skills::expand(&text, &self.info.skills) {
+        let message = match skills::expand(&text, &self.info.skills, self.skills_on) {
             Some(Expanded::List(list)) => {
                 self.push(Kind::Info, list);
+                return;
+            }
+            Some(Expanded::Enable(on)) => {
+                self.skills_on = on;
+                let _ = self.requests.send(Request::SetSkills(on));
+                let state = if on { "activados" } else { "desactivados" };
+                self.push(Kind::Info, format!("Skills {state} para el modelo."));
                 return;
             }
             Some(Expanded::Error(err)) => {
@@ -689,6 +702,7 @@ mod tests {
             mcp_tools: 0,
             warnings: Vec::new(),
             skills: Vec::new(),
+            skills_on: false,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         (

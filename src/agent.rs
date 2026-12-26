@@ -58,6 +58,8 @@ pub struct Agent {
     mcp: Mcp,
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
+    skills: Vec<Skill>,
+    skills_on: bool,
     system: String,
 }
 
@@ -68,11 +70,10 @@ impl Agent {
         auto_yes: bool,
         context_limit: usize,
         mcp: Mcp,
-        skills: &[Skill],
+        skills: Vec<Skill>,
     ) -> Self {
         let mut tools = vec![bash_tool()];
         tools.extend(mcp.definitions());
-        let system = format!("{SYSTEM_PROMPT}{}", skills::index(skills));
         Self {
             client,
             session,
@@ -84,8 +85,23 @@ impl Agent {
             mcp,
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
-            system,
+            skills,
+            skills_on: false,
+            system: SYSTEM_PROMPT.to_string(),
         }
+    }
+
+    pub fn skills_enabled(&self) -> bool {
+        self.skills_on
+    }
+
+    pub fn set_skills(&mut self, on: bool) {
+        self.skills_on = on;
+        self.system = if on {
+            format!("{SYSTEM_PROMPT}{}", skills::index(&self.skills))
+        } else {
+            SYSTEM_PROMPT.to_string()
+        };
     }
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
@@ -239,10 +255,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skills_index_is_sent_only_when_enabled() {
+        let client = Client::from_env().unwrap();
+        let session = Session::create().unwrap();
+        let skill = Skill {
+            name: "demo".to_string(),
+            description: "Haz algo".to_string(),
+            path: "/skills/demo/SKILL.md".into(),
+            model_invocable: true,
+        };
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), vec![skill]);
+        assert!(!agent.skills_enabled());
+        assert!(!agent.system.contains("# Skills"));
+        agent.set_skills(true);
+        assert!(agent.system.contains("- demo: Haz algo"));
+        agent.set_skills(false);
+        assert!(!agent.system.contains("# Skills"));
+    }
+
+    #[test]
     fn budget_reports_spend_and_context_limit() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
-        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), &[]);
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent.spend = 0.0123;
         let budget = agent.budget();
         assert_eq!(budget.limit_tokens, 1000);
@@ -253,7 +288,7 @@ mod tests {
     fn clear_drops_the_conversation() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
-        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), &[]);
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent
             .context
             .add(vec![json!({ "role": "user", "content": "hola" })]);
