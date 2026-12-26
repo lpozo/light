@@ -33,6 +33,7 @@ Sin `OPENROUTER_API_KEY` usa Ollama en `http://localhost:11434/v1`.
 | `LIGHT_BASE_URL` | según proveedor | URL base de la API compatible con OpenAI. |
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
+| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios de skills separados por `:`. |
 
 ### Interfaz
 
@@ -60,6 +61,8 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 Comandos:
 
 - `/clear`: borra la conversación y el contexto del modelo.
+- `/skills`: lista los skills disponibles.
+- `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada.
 - `/help`: muestra los atajos.
 - `/exit`: sale del programa.
 
@@ -92,6 +95,16 @@ Al arrancar, `light` lanza cada servidor, negocia el protocolo (revisión `2025-
 - Si un servidor no arranca o no responde, se muestra un aviso y el resto sigue funcionando.
 - Solo se usan los resultados de texto. Las imágenes y recursos no se pasan al modelo.
 - Los servidores se cierran al salir.
+
+### Skills
+
+`light` lee skills con el formato de `~/.agents/skills`: un directorio por skill con un `SKILL.md` que tiene frontmatter `name` y `description`. Los skills de varios directorios se combinan, y si dos tienen el mismo nombre gana el primero.
+
+- Los skills con `disable-model-invocation: true` no se ofrecen al modelo; solo se usan con `/skill`.
+- El prompt de sistema incluye la lista de skills (nombre, descripción recortada y ruta). Cuando una tarea encaja, el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue.
+- `/skill <nombre> [tarea]` carga el skill directamente en el mensaje.
+
+No hay una herramienta nueva: los skills usan el mismo `bash`, así que la confirmación de comandos sigue aplicando.
 
 ### Gestión del contexto
 
