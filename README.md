@@ -51,7 +51,7 @@ Sin este archivo `light` no arranca y muestra un ejemplo. Al arrancar usa el pro
 
 ### Interfaz
 
-La TUI tiene tres zonas: la transcripción (arriba), una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y el compositor de mensajes (abajo).
+La TUI tiene la transcripción (arriba), el compositor de mensajes, una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y una línea de atajos (abajo).
 
 Atajos:
 
@@ -74,9 +74,10 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 
 Comandos:
 
-- `/model`: en la TUI abre un selector con los modelos de cada proveedor configurado (OpenRouter si hay clave, y Ollama). Te mueves con `↑`/`↓`, `PgUp`/`PgDn` o `Home`/`End`, escribes para filtrar, eliges con `Enter` y cierras con `Esc`. El activo lleva un `*`. En `--plain` solo imprime la lista.
+- `/model`: en la TUI abre un selector con los modelos de los proveedores de `providers.json`. Te mueves con `↑`/`↓`, `PgUp`/`PgDn` o `Home`/`End`, escribes para filtrar, eliges con `Enter` y cierras con `Esc`. El activo lleva un `*`. Los modelos de embeddings no se listan. En `--plain` solo imprime la lista.
 - `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
-- `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez. Los modelos de embeddings no se listan.
+- `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez.
+- La última elección se guarda en `~/.config/light/state.json` y se usa al arrancar.
 - `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. Las sesiones anteriores se conservan en disco.
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
@@ -84,8 +85,8 @@ Comandos:
 - `/skills on [global|local|all]`: activa los skills para el modelo durante la sesión. Sin ámbito activa todos.
 - `/skills off`: desactiva los skills para el modelo.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
-- `/help`: muestra los atajos.
-- `/exit`: sale del programa.
+- `/help`: muestra los atajos y los comandos.
+- `/exit` (o `/quit`): sale del programa.
 
 Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mismos comandos. Sirve para pipes o terminales sin soporte de pantalla completa.
 
@@ -157,7 +158,7 @@ El coste viene del campo `usage.cost` que devuelve OpenRouter; con Ollama el cos
 
 ### Sesiones
 
-Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece al arrancar. Los directorios no se borran automáticamente.
+Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. Los directorios no se borran automáticamente.
 
 ## Desarrollo
 
@@ -166,6 +167,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
+
+Los tests de `mcp.rs` necesitan `python3` en el PATH.
 
 ## Limitaciones
 
