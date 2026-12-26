@@ -21,8 +21,12 @@ src/
   agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
   context.rs   grupos de contexto y operaciones drop/summarize
   ctx.rs       subcomando `ctx` que el modelo invoca desde bash
+  mcp.rs       cliente MCP por stdio (JSON-RPC por líneas) y configuración de servidores
   session.rs   directorio de sesión, state.json, ops.jsonl y bin/ctx
   tools.rs     definición y ejecución de la herramienta bash
+tests/
+  ctx_cli.rs   tests de integración del subcomando ctx
+  fixtures/    servidor MCP simulado en Python para los tests de mcp.rs
 ```
 
 El modelo usa `ctx` a través del script `bin/ctx` de la sesión, que ejecuta el propio binario con el subcomando `ctx`. Los dos procesos se comunican por archivos dentro del directorio de sesión.
@@ -46,6 +50,9 @@ Variables de entorno:
 - `LIGHT_MODEL`: modelo a usar.
 - `LIGHT_BASE_URL`: URL base de la API (por defecto Ollama en `http://localhost:11434/v1`).
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
+- `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
+
+Los tests de `mcp.rs` necesitan `python3` en el PATH (usan `tests/fixtures/fake_mcp.py`).
 
 ## Convenciones
 
