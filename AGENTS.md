@@ -19,12 +19,13 @@ src/
   main.rs      punto de entrada: REPL, o subcomando `ctx` si se invoca como `light ctx`
   client.rs    cliente HTTP para /chat/completions
   providers.rs configuración de proveedores (providers.json) y último modelo elegido (state.json)
+  provider_form.rs campos y validación del formulario /provider (sin dibujar)
   models.rs    listado y selección de modelos (/model)
   agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
   budget.rs    presupuesto (tiempo, coste, tokens) y su formato
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
   skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
-  commands.rs  comandos de barra (/new, /compact, /model, /clear, /exit...) para TUI y --plain
+  commands.rs  comandos de barra (/new, /compact, /model, /provider, /clear, /exit...) para TUI y --plain
   tui.rs       interfaz ratatui: hilo trabajador, transcripción, compositor y aprobaciones
   ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
   context.rs   grupos de contexto y operaciones drop/summarize
@@ -54,7 +55,7 @@ cargo fmt
 
 Variables de entorno:
 
-- Proveedores: `~/.config/light/providers.json` (o `LIGHT_PROVIDERS_CONFIG`). La clave se lee de la variable indicada en `api_key_env`; nunca se asume ningún proveedor ni clave.
+- Proveedores: `~/.config/light/providers.json` (o `LIGHT_PROVIDERS_CONFIG`), escrito desde el formulario `/provider`. La clave se lee de la variable indicada en `api_key_env` y nunca se guarda en light; no se asume ningún proveedor.
 - Último proveedor y modelo elegidos: `~/.config/light/state.json`, usado al arrancar.
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
 - `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
