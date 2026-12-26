@@ -84,7 +84,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
 
     let mut ui = PlainUi;
     loop {
-        print!("Tú: ");
+        print!("> ");
         io::stdout().flush()?;
 
         let mut line = String::new();
@@ -149,8 +149,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             },
         };
 
-        print!("\nAsistente: ");
-        io::stdout().flush()?;
+        println!();
         match agent.turn(&message, &mut ui) {
             Ok(_) => println!("\n[{}]\n", agent.budget()),
             Err(err) => eprintln!("\nError: {err}"),

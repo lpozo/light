@@ -533,14 +533,13 @@ impl App {
     fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         for entry in &self.entries {
+            if matches!(entry.kind, Kind::User | Kind::Assistant | Kind::Streaming)
+                && !lines.is_empty()
+            {
+                lines.push(Line::default());
+            }
             match &entry.kind {
-                Kind::User => push_text(
-                    &mut lines,
-                    "Tú: ",
-                    &entry.text,
-                    width,
-                    Style::new().cyan().bold(),
-                ),
+                Kind::User => push_user(&mut lines, &entry.text, width),
                 Kind::Assistant => push_assistant(&mut lines, &entry.text, width),
                 Kind::Streaming => {
                     push_assistant(&mut lines, &format!("{}▌", entry.text), width);
@@ -620,15 +619,18 @@ impl App {
         cursor_col: usize,
     ) {
         let title = if self.cancelling {
-            " cancelando… "
+            Some(" cancelando… ")
         } else if self.busy {
-            " esperando respuesta… "
+            Some(" esperando respuesta… ")
         } else {
-            " mensaje "
+            None
         };
         let visible_rows = area.height.saturating_sub(2) as usize;
         let offset = (cursor_row + 1).saturating_sub(visible_rows);
-        let block = Block::bordered().title(title);
+        let mut block = Block::bordered();
+        if let Some(title) = title {
+            block = block.title(title);
+        }
         frame.render_widget(
             Paragraph::new(rows.join("\n"))
                 .block(block)
@@ -674,11 +676,13 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     )
 }
 
+fn push_user(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
+    for row in wrap(text, width.max(10)) {
+        lines.push(Line::from(Span::styled(row, Style::new().cyan().bold())));
+    }
+}
+
 fn push_assistant(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
-    lines.push(Line::from(Span::styled(
-        "Asistente",
-        Style::new().green().bold(),
-    )));
     lines.extend(markdown::render(text, width));
 }
 
