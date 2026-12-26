@@ -15,6 +15,7 @@ pub struct Skill {
 
 pub enum Expanded {
     List(String),
+    Enable(bool),
     Turn(String),
     Error(String),
 }
@@ -95,10 +96,16 @@ Files a skill refers to are relative to the skill's directory.\n",
     section
 }
 
-pub fn expand(input: &str, skills: &[Skill]) -> Option<Expanded> {
+pub fn expand(input: &str, skills: &[Skill], enabled: bool) -> Option<Expanded> {
     let input = input.trim();
     if input == "/skills" {
-        return Some(Expanded::List(list(skills)));
+        return Some(Expanded::List(list(skills, enabled)));
+    }
+    if input == "/skills on" {
+        return Some(Expanded::Enable(true));
+    }
+    if input == "/skills off" {
+        return Some(Expanded::Enable(false));
     }
     if input == "/skill" {
         return Some(Expanded::Error("Uso: /skill <nombre> [tarea]".to_string()));
@@ -129,12 +136,14 @@ pub fn expand(input: &str, skills: &[Skill]) -> Option<Expanded> {
     })
 }
 
-fn list(skills: &[Skill]) -> String {
+fn list(skills: &[Skill], enabled: bool) -> String {
     if skills.is_empty() {
         return "No hay skills. Crea <dir>/<nombre>/SKILL.md en ~/.agents/skills o en LIGHT_SKILLS_DIRS."
             .to_string();
     }
-    let mut out = String::from("Skills disponibles:");
+    let state = if enabled { "activados" } else { "desactivados" };
+    let mut out =
+        format!("Skills para el modelo: {state} (/skills on | /skills off).\nSkills disponibles:");
     for skill in skills {
         let manual = if skill.model_invocable {
             ""
@@ -290,13 +299,26 @@ mod tests {
     #[test]
     fn skills_command_lists_available_skills() {
         let skills = vec![sample("visible", true), sample("manual", false)];
-        match expand("/skills", &skills) {
+        match expand("/skills", &skills, false) {
             Some(Expanded::List(text)) => {
                 assert!(text.contains("visible: desc de visible"));
                 assert!(text.contains("manual (solo manual)"));
             }
             _ => panic!("expected a list"),
         }
+    }
+
+    #[test]
+    fn skills_on_and_off_toggle_the_model_index() {
+        let skills = vec![sample("demo", true)];
+        assert!(matches!(
+            expand("/skills on", &skills, false),
+            Some(Expanded::Enable(true))
+        ));
+        assert!(matches!(
+            expand("/skills off", &skills, true),
+            Some(Expanded::Enable(false))
+        ));
     }
 
     #[test]
@@ -308,7 +330,7 @@ mod tests {
             "---\nname: demo\ndescription: d\n---\nPASO 1\n",
         );
         let skills = discover(std::slice::from_ref(&dir));
-        match expand("/skill demo revisa main.rs", &skills) {
+        match expand("/skill demo revisa main.rs", &skills, false) {
             Some(Expanded::Turn(message)) => {
                 assert!(message.contains("PASO 1"));
                 assert!(!message.contains("name: demo"));
@@ -323,10 +345,10 @@ mod tests {
     fn unknown_skill_is_an_error_and_plain_text_is_ignored() {
         let skills = vec![sample("demo", true)];
         assert!(matches!(
-            expand("/skill nope", &skills),
+            expand("/skill nope", &skills, false),
             Some(Expanded::Error(_))
         ));
-        assert!(expand("hola", &skills).is_none());
-        assert!(expand("/skillsx", &skills).is_none());
+        assert!(expand("hola", &skills, false).is_none());
+        assert!(expand("/skillsx", &skills, false).is_none());
     }
 }
