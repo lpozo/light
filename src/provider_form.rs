@@ -14,9 +14,17 @@ pub struct ProviderForm {
     values: [String; 4],
     pub focus: usize,
     pub error: Option<String>,
+    existing: Vec<ProviderConfig>,
 }
 
 impl ProviderForm {
+    pub fn new(existing: Vec<ProviderConfig>) -> Self {
+        Self {
+            existing,
+            ..Self::default()
+        }
+    }
+
     pub fn value(&self, field: usize) -> &str {
         &self.values[field]
     }
@@ -26,7 +34,23 @@ impl ProviderForm {
     }
 
     pub fn next(&mut self) {
+        if self.focus == 0 {
+            self.load_existing();
+        }
         self.focus = (self.focus + 1) % FIELDS.len();
+    }
+
+    fn load_existing(&mut self) {
+        let found = self
+            .existing
+            .iter()
+            .find(|provider| provider.name.eq_ignore_ascii_case(self.value(0)))
+            .cloned();
+        if let Some(provider) = found {
+            self.values[1] = provider.base_url;
+            self.values[2] = provider.model;
+            self.values[KEY_FIELD] = provider.api_key_env.unwrap_or_default();
+        }
     }
 
     pub fn previous(&mut self) {
@@ -161,6 +185,47 @@ mod tests {
         let mut form = ProviderForm::default();
         "a b\tc".chars().for_each(|c| form.type_char(c));
         assert_eq!(form.value(0), "abc");
+    }
+
+    fn stored() -> Vec<ProviderConfig> {
+        vec![ProviderConfig {
+            name: "Ollama".to_string(),
+            base_url: "http://localhost:11434".to_string(),
+            api_key_env: None,
+            model: "qwen3.5:latest".to_string(),
+        }]
+    }
+
+    fn typed_name(existing: Vec<ProviderConfig>, name: &str) -> ProviderForm {
+        let mut form = ProviderForm::new(existing);
+        name.chars().for_each(|c| form.type_char(c));
+        form.next();
+        form
+    }
+
+    #[test]
+    fn leaving_the_name_loads_the_matching_provider_ignoring_case() {
+        let form = typed_name(stored(), "ollama");
+        assert_eq!(form.value(1), "http://localhost:11434");
+        assert_eq!(form.value(2), "qwen3.5:latest");
+        assert_eq!(form.value(KEY_FIELD), "");
+        assert_eq!(form.focus, 1);
+    }
+
+    #[test]
+    fn leaving_an_unknown_name_keeps_the_fields_empty() {
+        let form = typed_name(stored(), "nuevo");
+        assert_eq!(form.value(1), "");
+        assert_eq!(form.value(2), "");
+    }
+
+    #[test]
+    fn the_loaded_values_can_be_confirmed_as_they_are() {
+        let form = typed_name(stored(), "Ollama");
+        let config = form.config().unwrap();
+        assert_eq!(config.name, "Ollama");
+        assert_eq!(config.base_url, "http://localhost:11434");
+        assert_eq!(config.model, "qwen3.5:latest");
     }
 
     #[test]

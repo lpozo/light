@@ -82,6 +82,8 @@ pub fn save_provider(path: &Path, config: &ProviderConfig) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => ConfigFile::default(),
         Err(err) => return Err(err),
     };
+    file.providers
+        .retain(|name, _| !name.eq_ignore_ascii_case(&config.name));
     file.providers.insert(
         config.name.clone(),
         ProviderFile {
@@ -169,6 +171,23 @@ mod tests {
         assert_eq!(names, ["nuevo", "ollama", "openrouter"]);
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("NUEVO_API_KEY"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saving_a_name_that_differs_only_in_case_replaces_the_provider() {
+        let path = temp_file("case", EXAMPLE);
+        let config = ProviderConfig {
+            name: "OLLAMA".to_string(),
+            base_url: "http://localhost:11434/v1".to_string(),
+            api_key_env: None,
+            model: "otro".to_string(),
+        };
+        save_provider(&path, &config).unwrap();
+        let providers = load_providers(&path).unwrap();
+        let names: Vec<&str> = providers.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["OLLAMA", "openrouter"]);
+        assert_eq!(providers[0].model, "otro");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

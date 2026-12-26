@@ -83,7 +83,7 @@ impl Client {
         let saved = saved.and_then(|(name, model)| {
             providers
                 .iter()
-                .position(|provider| provider.name == name)
+                .position(|provider| provider.name.eq_ignore_ascii_case(&name))
                 .map(|index| (index, model))
         });
         let (active, model) = match saved {
@@ -139,7 +139,11 @@ impl Client {
             Auth::Missing(var) => Some(var.clone()),
             _ => None,
         };
-        match self.providers.iter().position(|p| p.name == name) {
+        match self
+            .providers
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(&name))
+        {
             Some(index) => self.providers[index] = provider,
             None => self.providers.push(provider),
         }
