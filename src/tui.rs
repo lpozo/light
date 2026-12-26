@@ -196,11 +196,11 @@ impl App {
             events,
             should_quit: false,
         };
-        let welcome = format!(
-            "modelo {} · sesión {} · /help para ayuda",
-            app.info.model, app.info.session_dir
+        app.push(
+            Kind::Info,
+            format!("modelo {} · /help para ayuda", app.info.model),
         );
-        app.push(Kind::Info, welcome);
+        app.push(Kind::Info, format!("sesión {}", app.info.session_dir));
         let warnings = app.info.warnings.clone();
         for warning in warnings {
             app.push(Kind::Error, format!("MCP: no se pudo conectar a {warning}"));
@@ -700,20 +700,54 @@ fn push_text(lines: &mut Vec<Line<'static>>, prefix: &str, text: &str, width: us
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
     let mut rows = Vec::new();
     for line in text.lines() {
-        let chars: Vec<char> = line.chars().collect();
-        if chars.is_empty() {
-            rows.push(String::new());
+        let mut row = String::new();
+        let mut row_len = 0;
+        for token in tokens(line) {
+            let len = token.chars().count();
+            if row_len > 0 && row_len + len > width {
+                rows.push(row.trim_end().to_string());
+                row.clear();
+                row_len = 0;
+                if token.starts_with(' ') {
+                    continue;
+                }
+            }
+            for c in token.chars() {
+                if row_len == width {
+                    rows.push(std::mem::take(&mut row));
+                    row_len = 0;
+                }
+                row.push(c);
+                row_len += 1;
+            }
         }
-        for chunk in chars.chunks(width) {
-            rows.push(chunk.iter().collect());
-        }
+        rows.push(row.trim_end().to_string());
     }
     if rows.is_empty() {
         rows.push(String::new());
     }
     rows
+}
+
+fn tokens(line: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    let mut in_spaces = None;
+    for (index, c) in line.char_indices() {
+        let spaces = c == ' ';
+        if in_spaces.is_some_and(|previous| previous != spaces) {
+            tokens.push(&line[start..index]);
+            start = index;
+        }
+        in_spaces = Some(spaces);
+    }
+    if start < line.len() {
+        tokens.push(&line[start..]);
+    }
+    tokens
 }
 
 fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, usize, usize) {
@@ -753,6 +787,24 @@ fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_breaks_between_words() {
+        assert_eq!(wrap("uno dos tres", 7), ["uno dos", "tres"]);
+        assert_eq!(wrap("uno dos", 4), ["uno", "dos"]);
+    }
+
+    #[test]
+    fn wrap_splits_words_longer_than_the_row() {
+        assert_eq!(wrap("abcdefghijkl", 5), ["abcde", "fghij", "kl"]);
+    }
+
+    #[test]
+    fn wrap_keeps_inner_and_leading_spaces() {
+        assert_eq!(wrap("  x  y", 10), ["  x  y"]);
+        assert_eq!(wrap("", 5), [""]);
+    }
+
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
