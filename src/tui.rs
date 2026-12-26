@@ -16,6 +16,7 @@ use ratatui::{DefaultTerminal, Frame};
 use std::cell::Cell;
 use std::error::Error;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -585,7 +586,7 @@ impl App {
                         "Espera a que termine el turno para añadir un proveedor.",
                     );
                 } else {
-                    self.provider_form = Some(ProviderForm::default());
+                    self.provider_form = Some(self.open_provider_form());
                 }
             }
             Some(Command::Help) => self.push(Kind::Info, HELP),
@@ -697,6 +698,12 @@ impl App {
         if let Some(approval) = &self.approval {
             render_approval(frame, area, &approval.label);
         }
+    }
+
+    fn open_provider_form(&self) -> ProviderForm {
+        let existing =
+            providers::load_providers(Path::new(&self.info.providers_path)).unwrap_or_default();
+        ProviderForm::new(existing)
     }
 
     fn on_form_key(&mut self, key: KeyEvent) {
@@ -1136,6 +1143,8 @@ fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
+    use std::fs;
 
     #[test]
     fn picker_moves_filters_and_selects() {
@@ -1199,7 +1208,7 @@ mod tests {
             skills: Vec::new(),
             skills_scope: Scope::Off,
             has_providers,
-            providers_path: "/tmp/providers.json".to_string(),
+            providers_path: "/no/existe/providers.json".to_string(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         (
@@ -1331,6 +1340,31 @@ mod tests {
             Some("La URL base debe empezar por http:// o https://.")
         );
         assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn provider_form_loads_the_stored_provider_when_its_name_is_left() {
+        let (mut app, _requests, _events) = app();
+        let dir = env::temp_dir().join(format!("light-tui-provider-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("providers.json");
+        fs::write(
+            &path,
+            r#"{"providers":{"Ollama":{"base_url":"http://localhost:11434/v1","model":"qwen3.5:latest"}}}"#,
+        )
+        .unwrap();
+        app.info.providers_path = path.display().to_string();
+        type_text(&mut app, "/provider");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "ollama");
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        let form = app
+            .provider_form
+            .as_ref()
+            .expect("el formulario está abierto");
+        assert_eq!(form.value(1), "http://localhost:11434/v1");
+        assert_eq!(form.value(2), "qwen3.5:latest");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
