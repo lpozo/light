@@ -7,6 +7,7 @@ mod ctx;
 mod markdown;
 mod mcp;
 mod models;
+mod providers;
 mod session;
 mod skills;
 mod tools;
@@ -31,7 +32,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let auto_yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
     let plain = args.iter().any(|arg| arg == "--plain");
-    let client = client::Client::from_env()?;
+    let client = client::Client::load().unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(1);
+    });
     let session = Session::create()?;
     let config = mcp::load_config().unwrap_or_else(|err| {
         eprintln!("mcp: configuración inválida: {err}");

@@ -17,21 +17,34 @@ cargo run -- --skills           # arranca con todos los skills activados para el
 cargo run -- --skills=local     # arranca solo con los skills locales (también: global)
 ```
 
-Por defecto usa Ollama en `http://localhost:11434/v1`. Para OpenRouter, define la clave y cambia de proveedor con `/model`:
+### Proveedores
 
-```sh
-export OPENROUTER_API_KEY=...
-cargo run
+`light` no asume ningún proveedor. Los que uses se declaran en `~/.config/light/providers.json`:
+
+```json
+{
+  "providers": {
+    "ollama": { "base_url": "http://localhost:11434/v1", "model": "qwen3.5:latest" },
+    "openrouter": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "model": "~anthropic/claude-haiku-latest"
+    }
+  }
+}
 ```
 
+- `base_url`: URL base compatible con OpenAI.
+- `model`: modelo que se usa la primera vez, cuando todavía no has elegido ninguno.
+- `api_key_env`: nombre de la variable de entorno que contiene la clave. La clave nunca va en el archivo. Si la variable no está definida, el proveedor aparece en `/model` con el motivo.
+
+Sin este archivo `light` no arranca y muestra un ejemplo. Al arrancar usa el proveedor y modelo que elegiste la última vez, guardados en `~/.config/light/state.json`; si no hay ninguno, usa el primer proveedor del archivo, por orden alfabético.
 
 ### Variables de entorno
 
 | Variable | Por defecto | Descripción |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | — | Si está definida, OpenRouter queda disponible en `/model`. El proveedor por defecto es Ollama. |
-| `LIGHT_MODEL` | `qwen3.5:latest` | Modelo a usar al arrancar, con el proveedor por defecto (Ollama). |
-| `LIGHT_BASE_URL` | `http://localhost:11434/v1` | URL base de Ollama, compatible con OpenAI. |
+| `LIGHT_PROVIDERS_CONFIG` | `~/.config/light/providers.json` | Ruta del archivo de proveedores. |
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |

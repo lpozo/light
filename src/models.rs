@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn unknown_provider_is_reported_with_the_available_ones() {
-        let mut client = Client::from_env().unwrap();
+        let mut client = Client::for_tests();
         let text = command(&mut client, "nope modelo");
         assert!(text.contains("No hay proveedor «nope»"));
         assert!(text.contains("ollama"));
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn usage_is_shown_for_too_many_words() {
-        let mut client = Client::from_env().unwrap();
+        let mut client = Client::for_tests();
         assert_eq!(
             command(&mut client, "a b c"),
             "Uso: /model [proveedor] [modelo]"
