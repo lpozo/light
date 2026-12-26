@@ -10,7 +10,7 @@ Guía para agentes de código que trabajen en este repositorio.
 - Prompt de sistema corto (~200 palabras).
 - El modelo gestiona su propio contexto mediante el comando `ctx`.
 - Presupuesto visible en cada turno: tiempo transcurrido, coste en USD y uso de la ventana de contexto.
-- Compatible con cualquier API OpenAI-compatible: OpenRouter si hay `OPENROUTER_API_KEY`, o Ollama local en otro caso.
+- Compatible con cualquier API OpenAI-compatible. Los proveedores se declaran en `providers.json`; no se asume ninguno.
 
 ## Estructura
 
@@ -24,7 +24,7 @@ src/
   budget.rs    presupuesto (tiempo, coste, tokens) y su formato
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
   skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
-  commands.rs  comandos de barra (/new, /compact, /clear, /exit...) para TUI y --plain
+  commands.rs  comandos de barra (/new, /compact, /model, /clear, /exit...) para TUI y --plain
   tui.rs       interfaz ratatui: hilo trabajador, transcripción, compositor y aprobaciones
   ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
   context.rs   grupos de contexto y operaciones drop/summarize
@@ -39,7 +39,7 @@ tests/
 
 El modelo usa `ctx` a través del script `bin/ctx` de la sesión, que ejecuta el propio binario con el subcomando `ctx`. Los dos procesos se comunican por archivos dentro del directorio de sesión.
 
-Los módulos se añaden por fases (ver más abajo). Si un módulo aún no existe, no lo crees por adelantado.
+Añade módulos cuando hagan falta; no crees módulos por adelantado.
 
 ## Comandos
 
@@ -58,6 +58,7 @@ Variables de entorno:
 - Último proveedor y modelo elegidos: `~/.config/light/state.json`, usado al arrancar.
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
 - `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
+- `LIGHT_SKILLS_DIRS`: directorios globales de skills separados por `:` (por defecto `~/.agents/skills`).
 
 Los tests de `mcp.rs` necesitan `python3` en el PATH (usan `tests/fixtures/fake_mcp.py`).
 
@@ -72,9 +73,9 @@ Los tests de `mcp.rs` necesitan `python3` en el PATH (usan `tests/fixtures/fake_
 
 ## Git
 
-- `main` solo recibe merges de fases completadas.
-- Cada fase vive en una rama `phase-N-nombre`, con uno o varios commits atómicos.
-- Se integra en `main` con `git merge --no-ff`, para que cada fase quede visible en el historial.
+- `main` solo recibe merges de trabajo completo, con tests, clippy y fmt en verde.
+- Cada cambio vive en una rama con prefijo por tipo (`feat/`, `fix/`, `docs/`, `refactor/`), con uno o varios commits atómicos.
+- Se integra en `main` con `git merge --no-ff`, para que cada cambio quede visible en el historial. Después se borra la rama.
 - Mensajes de commit en formato conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`), en inglés.
 - No reescribir historia publicada ni hacer force push sin confirmación.
 
