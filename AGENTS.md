@@ -19,6 +19,9 @@ src/
   main.rs      punto de entrada: REPL, o subcomando `ctx` si se invoca como `light ctx`
   client.rs    cliente HTTP para /chat/completions
   agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
+  budget.rs    presupuesto (tiempo, coste, tokens) y su formato
+  tui.rs       interfaz ratatui: hilo trabajador, transcripción, compositor y aprobaciones
+  ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
   context.rs   grupos de contexto y operaciones drop/summarize
   ctx.rs       subcomando `ctx` que el modelo invoca desde bash
   mcp.rs       cliente MCP por stdio (JSON-RPC por líneas) y configuración de servidores
