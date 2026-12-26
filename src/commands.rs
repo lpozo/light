@@ -5,6 +5,7 @@ pub enum Command {
     New,
     Compact,
     Help,
+    Model(String),
     Unknown(String),
 }
 
@@ -12,6 +13,12 @@ pub fn parse(input: &str) -> Option<Command> {
     let input = input.trim();
     if !input.starts_with('/') {
         return None;
+    }
+    if let Some(args) = input
+        .strip_prefix("/model")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(Command::Model(args.trim().to_string()));
     }
     Some(match input {
         "/exit" | "/quit" => Command::Exit,
@@ -35,6 +42,19 @@ mod tests {
         assert_eq!(parse("/new"), Some(Command::New));
         assert_eq!(parse("/compact"), Some(Command::Compact));
         assert_eq!(parse("/help"), Some(Command::Help));
+    }
+
+    #[test]
+    fn model_takes_optional_arguments() {
+        assert_eq!(parse("/model"), Some(Command::Model(String::new())));
+        assert_eq!(
+            parse("/model ollama qwen3.5:latest"),
+            Some(Command::Model("ollama qwen3.5:latest".to_string()))
+        );
+        assert_eq!(
+            parse("/modelx"),
+            Some(Command::Unknown("/modelx".to_string()))
+        );
     }
 
     #[test]

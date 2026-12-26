@@ -29,6 +29,7 @@ const HELP: &str = "Atajos:
 Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
   /compact          resume la conversación para liberar contexto
+  /model [proveedor] [modelo]  lista los modelos o cambia de modelo
   /clear            borra la pantalla y el contexto del modelo
   /skills           lista los skills y si el modelo los usa
   /skills on [global|local|all]  activa skills para el modelo (por defecto, todos)
@@ -52,6 +53,7 @@ enum Request {
     Clear,
     New,
     Compact,
+    Model(String),
     SetSkills(Scope),
 }
 
@@ -124,6 +126,20 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
             match request {
                 Request::Clear => agent.clear(),
                 Request::SetSkills(on) => agent.set_skills(on),
+                Request::Model(args) => {
+                    if events
+                        .send(UiMsg::Info(agent.model_command(&args)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    if events
+                        .send(UiMsg::Model(agent.model().to_string()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 Request::New => {
                     let message = match agent.new_conversation() {
                         Ok(session_dir) => UiMsg::Reset {
@@ -242,6 +258,8 @@ impl App {
                     }
                 }
                 UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
+                UiMsg::Info(text) => self.push(Kind::Info, text),
+                UiMsg::Model(model) => self.info.model = model,
                 UiMsg::Reset {
                     budget,
                     session_dir,
@@ -417,6 +435,9 @@ impl App {
                 let _ = self.requests.send(Request::Compact);
             }
             Some(Command::Help) => self.push(Kind::Info, HELP),
+            Some(Command::Model(args)) => {
+                let _ = self.requests.send(Request::Model(args));
+            }
             Some(Command::Unknown(other)) => self.push(
                 Kind::Error,
                 format!("Comando desconocido: {other}. Prueba /help."),

@@ -2,6 +2,7 @@ use crate::budget::Budget;
 use crate::client::Client;
 use crate::context::Context;
 use crate::mcp::Mcp;
+use crate::models;
 use crate::session::Session;
 use crate::skills::{self, Scope, Skill};
 use crate::tools::{bash_tool, run_bash};
@@ -124,6 +125,14 @@ impl Agent {
 
     pub fn clear(&mut self) {
         self.context = Context::default();
+    }
+
+    pub fn model(&self) -> &str {
+        &self.client.model
+    }
+
+    pub fn model_command(&mut self, args: &str) -> String {
+        models::command(&mut self.client, args)
     }
 
     pub fn new_conversation(&mut self) -> io::Result<String> {

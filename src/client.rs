@@ -7,10 +7,16 @@ use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-pub struct Client {
-    http: reqwest::blocking::Client,
+struct Provider {
+    name: &'static str,
     base_url: String,
     api_key: String,
+}
+
+pub struct Client {
+    http: reqwest::blocking::Client,
+    providers: Vec<Provider>,
+    active: usize,
     pub model: String,
 }
 
@@ -21,26 +27,86 @@ pub struct Reply {
 
 impl Client {
     pub fn from_env() -> Result<Self, Box<dyn Error>> {
-        let (base_url, api_key, default_model) = match env::var("OPENROUTER_API_KEY") {
-            Ok(key) => (
-                "https://openrouter.ai/api/v1",
-                key,
-                "~anthropic/claude-haiku-latest",
-            ),
-            Err(_) => (
-                "http://localhost:11434/v1",
-                "ollama".to_string(),
-                "qwen3.5:latest",
-            ),
+        let mut providers = Vec::new();
+        let default_model = match env::var("OPENROUTER_API_KEY") {
+            Ok(key) => {
+                providers.push(Provider {
+                    name: "openrouter",
+                    base_url: "https://openrouter.ai/api/v1".to_string(),
+                    api_key: key,
+                });
+                "~anthropic/claude-haiku-latest"
+            }
+            Err(_) => "qwen3.5:latest",
         };
+        providers.push(Provider {
+            name: "ollama",
+            base_url: "http://localhost:11434/v1".to_string(),
+            api_key: "ollama".to_string(),
+        });
+        if let Ok(base_url) = env::var("LIGHT_BASE_URL") {
+            providers[0].base_url = base_url;
+        }
         Ok(Self {
             http: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(300))
                 .build()?,
-            base_url: env::var("LIGHT_BASE_URL").unwrap_or_else(|_| base_url.to_string()),
-            api_key,
+            providers,
+            active: 0,
             model: env::var("LIGHT_MODEL").unwrap_or_else(|_| default_model.to_string()),
         })
+    }
+
+    pub fn active_provider(&self) -> &str {
+        self.providers[self.active].name
+    }
+
+    pub fn provider_names(&self) -> Vec<&str> {
+        self.providers
+            .iter()
+            .map(|provider| provider.name)
+            .collect()
+    }
+
+    pub fn select(&mut self, provider: &str, model: &str) -> Result<(), String> {
+        let Some(index) = self.providers.iter().position(|p| p.name == provider) else {
+            return Err(format!(
+                "No hay proveedor «{provider}». Proveedores: {}.",
+                self.provider_names().join(", ")
+            ));
+        };
+        self.active = index;
+        self.model = model.to_string();
+        Ok(())
+    }
+
+    pub fn models_of(&self, provider: &str) -> Result<Vec<String>, String> {
+        let Some(provider) = self.providers.iter().find(|p| p.name == provider) else {
+            return Err(format!("no hay proveedor «{provider}»"));
+        };
+        let response = self
+            .http
+            .get(format!("{}/models", provider.base_url))
+            .bearer_auth(&provider.api_key)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .map_err(|err| err.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        let body: Value = response.json().map_err(|err| err.to_string())?;
+        let mut ids: Vec<String> = body["data"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        ids.sort();
+        Ok(ids)
     }
 
     pub fn chat(
@@ -59,10 +125,11 @@ impl Client {
         if !tools.is_empty() {
             body["tools"] = Value::Array(tools.to_vec());
         }
+        let provider = &self.providers[self.active];
         let response = self
             .http
-            .post(format!("{}/chat/completions", self.base_url))
-            .bearer_auth(&self.api_key)
+            .post(format!("{}/chat/completions", provider.base_url))
+            .bearer_auth(&provider.api_key)
             .json(&body)
             .send()?;
         let status = response.status();
