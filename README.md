@@ -10,8 +10,9 @@ Harness mínimo de asistente personal para la terminal, escrito en Rust.
 ## Uso
 
 ```sh
-cargo run                       # arranca el REPL
-cargo run -- --yes              # ejecuta comandos de bash sin pedir confirmación
+cargo run                       # arranca la interfaz de terminal (TUI)
+cargo run -- --yes              # igual, sin pedir confirmación para bash ni MCP
+cargo run -- --plain            # REPL sencillo, sin pantalla completa
 ```
 
 Con OpenRouter:
@@ -33,14 +34,38 @@ Sin `OPENROUTER_API_KEY` usa Ollama en `http://localhost:11434/v1`.
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
 
-### Comandos del REPL
+### Interfaz
 
+La TUI tiene tres zonas: la transcripción (arriba), una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y el compositor de mensajes (abajo).
+
+Atajos:
+
+| Tecla | Acción |
+| --- | --- |
+| `Enter` | Enviar el mensaje |
+| `Alt+Enter` o `Ctrl+J` | Nueva línea en el mensaje |
+| `↑` / `↓` | Historial de mensajes (si el mensaje tiene una sola línea) |
+| `PgUp` / `PgDn` | Desplazar la transcripción |
+| `Ctrl+O` | Expandir o contraer las salidas de herramientas |
+| `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
+| `Ctrl+C` | Salir |
+
+Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
+
+Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que pulses `Ctrl+O`.
+
+Comandos:
+
+- `/clear`: borra la conversación y el contexto del modelo.
+- `/help`: muestra los atajos.
 - `/exit`: sale del programa.
+
+Con `--plain` se usa un REPL de línea, con las mismas confirmaciones. Sirve para pipes o terminales sin soporte de pantalla completa.
 
 ## Cómo funciona
 
 1. Cada mensaje del usuario se envía al modelo junto con la herramienta `bash`.
-2. Si el modelo pide ejecutar un comando, `light` lo muestra y pide confirmación (`[s/N]`). Los comandos `ctx ...` se aprueban automáticamente.
+2. Si el modelo pide ejecutar un comando, `light` lo muestra y pide confirmación (diálogo en la TUI, `[s/N]` con `--plain`). Los comandos `ctx ...` se aprueban automáticamente.
 3. El resultado (stdout, stderr y código de salida) vuelve al modelo, que continúa hasta responder sin herramientas o hasta 30 pasos.
 
 ### Servidores MCP
@@ -103,3 +128,5 @@ cargo fmt
 - No hay sandbox: los comandos se ejecutan con los permisos del usuario. Usa la confirmación.
 - El historial no persiste entre ejecuciones.
 - El cálculo de tokens es una aproximación.
+- La respuesta aparece completa al terminar; no hay streaming todavía.
+- No se puede cancelar un turno en curso: `Esc` no interrumpe al modelo.
