@@ -27,23 +27,18 @@ pub struct Reply {
 
 impl Client {
     pub fn from_env() -> Result<Self, Box<dyn Error>> {
-        let mut providers = Vec::new();
-        let default_model = match env::var("OPENROUTER_API_KEY") {
-            Ok(key) => {
-                providers.push(Provider {
-                    name: "openrouter",
-                    base_url: "https://openrouter.ai/api/v1".to_string(),
-                    api_key: key,
-                });
-                "~anthropic/claude-haiku-latest"
-            }
-            Err(_) => "qwen3.5:latest",
-        };
-        providers.push(Provider {
+        let mut providers = vec![Provider {
             name: "ollama",
             base_url: "http://localhost:11434/v1".to_string(),
             api_key: "ollama".to_string(),
-        });
+        }];
+        if let Ok(key) = env::var("OPENROUTER_API_KEY") {
+            providers.push(Provider {
+                name: "openrouter",
+                base_url: "https://openrouter.ai/api/v1".to_string(),
+                api_key: key,
+            });
+        }
         if let Ok(base_url) = env::var("LIGHT_BASE_URL") {
             providers[0].base_url = base_url;
         }
@@ -53,7 +48,7 @@ impl Client {
                 .build()?,
             providers,
             active: 0,
-            model: env::var("LIGHT_MODEL").unwrap_or_else(|_| default_model.to_string()),
+            model: env::var("LIGHT_MODEL").unwrap_or_else(|_| "qwen3.5:latest".to_string()),
         })
     }
 
