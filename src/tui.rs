@@ -2,6 +2,7 @@ use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::commands::{self, Command};
 use crate::markdown;
+use crate::models::{Catalog, Choice};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -10,6 +11,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use std::cell::Cell;
 use std::error::Error;
 use std::io;
 use std::sync::Arc;
@@ -49,6 +51,8 @@ pub struct Info {
 }
 
 enum Request {
+    ModelCatalog,
+    SelectModel { provider: String, model: String },
     Turn(String),
     Clear,
     New,
@@ -76,6 +80,66 @@ struct Approval {
     reply: Sender<bool>,
 }
 
+const PICKER_PAGE: isize = 10;
+
+struct Picker {
+    choices: Vec<Choice>,
+    active: Choice,
+    filter: String,
+    cursor: usize,
+    offset: Cell<usize>,
+}
+
+impl Picker {
+    fn new(catalog: Catalog) -> Self {
+        let cursor = catalog
+            .choices
+            .iter()
+            .position(|choice| *choice == catalog.active)
+            .unwrap_or(0);
+        Self {
+            choices: catalog.choices,
+            active: catalog.active,
+            filter: String::new(),
+            cursor,
+            offset: Cell::new(0),
+        }
+    }
+
+    fn visible(&self) -> Vec<&Choice> {
+        let needle = self.filter.to_lowercase();
+        self.choices
+            .iter()
+            .filter(|choice| {
+                format!("{}/{}", choice.provider, choice.model)
+                    .to_lowercase()
+                    .contains(&needle)
+            })
+            .collect()
+    }
+
+    fn selected(&self) -> Option<Choice> {
+        self.visible()
+            .get(self.cursor)
+            .map(|choice| (*choice).clone())
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        let last = self.visible().len().saturating_sub(1) as isize;
+        self.cursor = (self.cursor as isize + delta).clamp(0, last) as usize;
+    }
+
+    fn type_char(&mut self, c: char) {
+        self.filter.push(c);
+        self.cursor = 0;
+    }
+
+    fn backspace(&mut self) {
+        self.filter.pop();
+        self.cursor = 0;
+    }
+}
+
 pub struct App {
     entries: Vec<Entry>,
     composer: Vec<char>,
@@ -90,6 +154,7 @@ pub struct App {
     scroll: usize,
     expand: bool,
     approval: Option<Approval>,
+    picker: Option<Picker>,
     budget: Budget,
     info: Info,
     requests: Sender<Request>,
@@ -126,6 +191,25 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
             match request {
                 Request::Clear => agent.clear(),
                 Request::SetSkills(on) => agent.set_skills(on),
+                Request::ModelCatalog => {
+                    if events.send(UiMsg::Catalog(agent.catalog())).is_err() {
+                        break;
+                    }
+                }
+                Request::SelectModel { provider, model } => {
+                    if events
+                        .send(UiMsg::Info(agent.select_model(&provider, &model)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    if events
+                        .send(UiMsg::Model(agent.model().to_string()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 Request::Model(args) => {
                     if events
                         .send(UiMsg::Info(agent.model_command(&args)))
@@ -203,6 +287,7 @@ impl App {
             scroll: 0,
             expand: false,
             approval: None,
+            picker: None,
             budget: Budget {
                 limit_tokens: 200_000,
                 ..Budget::default()
@@ -259,6 +344,16 @@ impl App {
                 }
                 UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
                 UiMsg::Info(text) => self.push(Kind::Info, text),
+                UiMsg::Catalog(catalog) => {
+                    for note in &catalog.notes {
+                        self.push(Kind::Error, note.as_str());
+                    }
+                    if catalog.choices.is_empty() {
+                        self.push(Kind::Error, "No hay modelos disponibles.");
+                    } else {
+                        self.picker = Some(Picker::new(catalog));
+                    }
+                }
                 UiMsg::Model(model) => self.info.model = model,
                 UiMsg::Reset {
                     budget,
@@ -322,6 +417,10 @@ impl App {
         }
         if self.approval.is_some() {
             self.on_approval_key(key);
+            return;
+        }
+        if self.picker.is_some() {
+            self.on_picker_key(key);
             return;
         }
         match key.code {
@@ -435,6 +534,9 @@ impl App {
                 let _ = self.requests.send(Request::Compact);
             }
             Some(Command::Help) => self.push(Kind::Info, HELP),
+            Some(Command::Model(args)) if args.is_empty() => {
+                let _ = self.requests.send(Request::ModelCatalog);
+            }
             Some(Command::Model(args)) => {
                 let _ = self.requests.send(Request::Model(args));
             }
@@ -531,8 +633,45 @@ impl App {
                 .style(Style::new().dim()),
             hints,
         );
+        if let Some(picker) = &self.picker {
+            render_picker(frame, transcript, picker);
+        }
         if let Some(approval) = &self.approval {
             render_approval(frame, area, &approval.label);
+        }
+    }
+
+    fn on_picker_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.picker = None,
+            KeyCode::Enter => {
+                let choice = self.picker.as_ref().and_then(Picker::selected);
+                self.picker = None;
+                if let Some(choice) = choice {
+                    let _ = self.requests.send(Request::SelectModel {
+                        provider: choice.provider,
+                        model: choice.model,
+                    });
+                }
+            }
+            _ => {
+                let Some(picker) = self.picker.as_mut() else {
+                    return;
+                };
+                match key.code {
+                    KeyCode::Up => picker.move_by(-1),
+                    KeyCode::Down => picker.move_by(1),
+                    KeyCode::PageUp => picker.move_by(-PICKER_PAGE),
+                    KeyCode::PageDown => picker.move_by(PICKER_PAGE),
+                    KeyCode::Home => picker.cursor = 0,
+                    KeyCode::End => picker.cursor = picker.visible().len().saturating_sub(1),
+                    KeyCode::Backspace => picker.backspace(),
+                    KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        picker.type_char(c)
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -662,6 +801,64 @@ impl App {
     fn composer_text(&self) -> String {
         self.composer.iter().collect()
     }
+}
+
+fn render_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
+    let visible = picker.visible();
+    let width = area.width.saturating_sub(4).min(90);
+    let max_rows = area.height.saturating_sub(4).max(1) as usize;
+    let rows = visible.len().clamp(1, max_rows);
+    let popup = centered(area, width, rows as u16 + 2);
+    frame.render_widget(Clear, popup);
+
+    let inner = popup.height.saturating_sub(2) as usize;
+    let mut start = picker.offset.get();
+    if picker.cursor < start {
+        start = picker.cursor;
+    }
+    if inner > 0 && picker.cursor >= start + inner {
+        start = picker.cursor + 1 - inner;
+    }
+    picker.offset.set(start);
+
+    let lines: Vec<Line> = if visible.is_empty() {
+        vec![Line::from(Span::styled(
+            "  sin coincidencias",
+            Style::new().dim(),
+        ))]
+    } else {
+        let name_width = visible
+            .iter()
+            .map(|choice| choice.provider.chars().count())
+            .max()
+            .unwrap_or(0);
+        visible
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(inner)
+            .map(|(index, choice)| {
+                let mark = if **choice == picker.active { '*' } else { ' ' };
+                let text = format!(" {mark} {:<name_width$}  {}", choice.provider, choice.model);
+                if index == picker.cursor {
+                    Line::from(Span::styled(text, Style::new().reversed()))
+                } else {
+                    Line::from(text)
+                }
+            })
+            .collect()
+    };
+
+    let title = if picker.filter.is_empty() {
+        " modelos ".to_string()
+    } else {
+        format!(" modelos · filtro: {} ", picker.filter)
+    };
+    let block = Block::bordered()
+        .title(title)
+        .title_bottom(" ↑↓ mover · escribe para filtrar · Enter elegir · Esc cerrar ")
+        .cyan();
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 fn render_approval(frame: &mut Frame, area: Rect, label: &str) {
@@ -803,6 +1000,32 @@ fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_moves_filters_and_selects() {
+        let choice = |provider: &str, model: &str| Choice {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        };
+        let catalog = Catalog {
+            choices: vec![
+                choice("ollama", "qwen3.5:latest"),
+                choice("openrouter", "anthropic/haiku"),
+                choice("openrouter", "anthropic/sonnet"),
+            ],
+            notes: Vec::new(),
+            active: choice("ollama", "qwen3.5:latest"),
+        };
+        let mut picker = Picker::new(catalog);
+        assert_eq!(picker.selected().unwrap().model, "qwen3.5:latest");
+        picker.move_by(5);
+        assert_eq!(picker.selected().unwrap().model, "anthropic/sonnet");
+        for c in "haiku".chars() {
+            picker.type_char(c);
+        }
+        assert_eq!(picker.visible().len(), 1);
+        assert_eq!(picker.selected().unwrap().model, "anthropic/haiku");
+    }
 
     #[test]
     fn wrap_breaks_between_words() {

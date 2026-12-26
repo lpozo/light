@@ -62,7 +62,7 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 
 Comandos:
 
-- `/model`: lista los modelos de cada proveedor configurado (OpenRouter si hay clave, y Ollama), marca el activo y el modelo en uso.
+- `/model`: en la TUI abre un selector con los modelos de cada proveedor configurado (OpenRouter si hay clave, y Ollama). Te mueves con `↑`/`↓`, `PgUp`/`PgDn` o `Home`/`End`, escribes para filtrar, eliges con `Enter` y cierras con `Esc`. El activo lleva un `*`. En `--plain` solo imprime la lista.
 - `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
 - `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez. Los modelos de embeddings no se listan.
 - `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. Las sesiones anteriores se conservan en disco.
