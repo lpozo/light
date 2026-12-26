@@ -13,7 +13,8 @@ Harness mínimo de asistente personal para la terminal, escrito en Rust.
 cargo run                       # arranca la interfaz de terminal (TUI)
 cargo run -- --yes              # igual, sin pedir confirmación para bash ni MCP
 cargo run -- --plain            # REPL sencillo, sin pantalla completa
-cargo run -- --skills           # arranca con los skills activados para el modelo
+cargo run -- --skills           # arranca con todos los skills activados para el modelo
+cargo run -- --skills=local     # arranca solo con los skills locales (también: global)
 ```
 
 Con OpenRouter:
@@ -34,7 +35,7 @@ Sin `OPENROUTER_API_KEY` usa Ollama en `http://localhost:11434/v1`.
 | `LIGHT_BASE_URL` | según proveedor | URL base de la API compatible con OpenAI. |
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
-| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios de skills separados por `:`. |
+| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |
 
 ### Interfaz
 
@@ -65,7 +66,8 @@ Comandos:
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
 - `/skills`: lista los skills y muestra si el modelo los usa.
-- `/skills on` y `/skills off`: activa o desactiva los skills para el modelo durante la sesión.
+- `/skills on [global|local|all]`: activa los skills para el modelo durante la sesión. Sin ámbito activa todos.
+- `/skills off`: desactiva los skills para el modelo.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
 - `/help`: muestra los atajos.
 - `/exit`: sale del programa.
@@ -102,10 +104,16 @@ Al arrancar, `light` lanza cada servidor, negocia el protocolo (revisión `2025-
 
 ### Skills
 
-`light` lee skills con el formato de `~/.agents/skills`: un directorio por skill con un `SKILL.md` que tiene frontmatter `name` y `description`. Los skills de varios directorios se combinan, y si dos tienen el mismo nombre gana el primero.
+Un skill es un directorio con un `SKILL.md` que tiene frontmatter `name` y `description`. `light` los lee de dos sitios:
+
+- **Locales:** `./.agents/skills` del directorio desde el que arrancas `light`. Son los del proyecto.
+- **Globales:** `~/.agents/skills`, o los directorios de `LIGHT_SKILLS_DIRS`.
+
+Si un skill local y otro global tienen el mismo nombre, gana el local.
 
 - Por defecto los skills están **desactivados**: el prompt no incluye su lista, así que el modelo no gasta contexto en ellos.
-- Actívalos cuando los necesites con `/skills on` (o con `--skills` al arrancar). Entonces el prompt de sistema incluye la lista (nombre, descripción recortada y ruta), y cuando una tarea encaja el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue. `/skills off` lo desactiva de nuevo.
+- Actívalos con `/skills on` (todos), `/skills on local` o `/skills on global`, o con `--skills`, `--skills=local` o `--skills=global` al arrancar. El prompt de sistema incluye entonces la lista del ámbito elegido (nombre, descripción recortada y ruta), y cuando una tarea encaja el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue. `/skills off` lo desactiva de nuevo.
+- `/skills` muestra el ámbito activo y, al lado de cada skill, si es `[global]` o `[local]`.
 - Los skills con `disable-model-invocation: true` no se ofrecen al modelo nunca; solo se usan con `/skill`.
 - `/skill <nombre> [tarea]` carga un skill concreto en el mensaje, sin activar la lista para el resto de la sesión.
 

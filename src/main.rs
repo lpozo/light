@@ -41,8 +41,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(200_000);
-    let skills = skills::discover(&skills::default_dirs());
-    let skills_on = args.iter().any(|arg| arg == "--skills");
+    let skills = skills::discover(&skills::default_sources());
+    let skills_scope = skills::scope_from_args(&args).unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(2);
+    });
     let info = tui::Info {
         model: client.model.clone(),
         session_dir: session.dir().display().to_string(),
@@ -50,10 +53,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         mcp_tools: mcp.tool_count(),
         warnings,
         skills: skills.clone(),
-        skills_on,
+        skills_scope,
     };
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
-    agent.set_skills(skills_on);
+    agent.set_skills(skills_scope);
 
     if plain {
         run_plain(agent, info)?;
@@ -97,7 +100,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             break;
         }
 
-        let message = match skills::expand(line, &info.skills, agent.skills_enabled()) {
+        let message = match skills::expand(line, &info.skills, agent.skills_scope()) {
             Some(Expanded::List(text)) => {
                 println!("{text}\n");
                 continue;
@@ -106,10 +109,9 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 eprintln!("{text}\n");
                 continue;
             }
-            Some(Expanded::Enable(on)) => {
-                agent.set_skills(on);
-                let state = if on { "activados" } else { "desactivados" };
-                println!("Skills {state} para el modelo.\n");
+            Some(Expanded::Enable(scope)) => {
+                agent.set_skills(scope);
+                println!("Skills para el modelo: {}.\n", scope.label());
                 continue;
             }
             Some(Expanded::Turn(message)) => message,

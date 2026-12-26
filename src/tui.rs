@@ -2,7 +2,7 @@ use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::commands::{self, Command};
 use crate::markdown;
-use crate::skills::{self, Expanded, Skill};
+use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -31,7 +31,8 @@ Comandos:
   /compact          resume la conversación para liberar contexto
   /clear            borra la pantalla y el contexto del modelo
   /skills           lista los skills y si el modelo los usa
-  /skills on|off    activa o desactiva los skills para el modelo
+  /skills on [global|local|all]  activa skills para el modelo (por defecto, todos)
+  /skills off       desactiva los skills para el modelo
   /skill <nombre>   usa un skill, con una tarea opcional
   /help             muestra esta ayuda
   /exit             sale";
@@ -43,7 +44,7 @@ pub struct Info {
     pub mcp_tools: usize,
     pub warnings: Vec<String>,
     pub skills: Vec<Skill>,
-    pub skills_on: bool,
+    pub skills_scope: Scope,
 }
 
 enum Request {
@@ -51,7 +52,7 @@ enum Request {
     Clear,
     New,
     Compact,
-    SetSkills(bool),
+    SetSkills(Scope),
 }
 
 enum Kind {
@@ -82,7 +83,7 @@ pub struct App {
     busy: bool,
     cancelling: bool,
     cancel: Arc<AtomicBool>,
-    skills_on: bool,
+    skills_scope: Scope,
     tick: usize,
     scroll: usize,
     expand: bool,
@@ -181,7 +182,7 @@ impl App {
             busy: false,
             cancelling: false,
             cancel,
-            skills_on: info.skills_on,
+            skills_scope: info.skills_scope,
             tick: 0,
             scroll: 0,
             expand: false,
@@ -369,16 +370,18 @@ impl App {
         }
         self.set_composer("");
         self.history_pos = None;
-        let message = match skills::expand(&text, &self.info.skills, self.skills_on) {
+        let message = match skills::expand(&text, &self.info.skills, self.skills_scope) {
             Some(Expanded::List(list)) => {
                 self.push(Kind::Info, list);
                 return;
             }
-            Some(Expanded::Enable(on)) => {
-                self.skills_on = on;
-                let _ = self.requests.send(Request::SetSkills(on));
-                let state = if on { "activados" } else { "desactivados" };
-                self.push(Kind::Info, format!("Skills {state} para el modelo."));
+            Some(Expanded::Enable(scope)) => {
+                self.skills_scope = scope;
+                let _ = self.requests.send(Request::SetSkills(scope));
+                self.push(
+                    Kind::Info,
+                    format!("Skills para el modelo: {}.", scope.label()),
+                );
                 return;
             }
             Some(Expanded::Error(err)) => {
@@ -759,7 +762,7 @@ mod tests {
             mcp_tools: 0,
             warnings: Vec::new(),
             skills: Vec::new(),
-            skills_on: false,
+            skills_scope: Scope::Off,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         (

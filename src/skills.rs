@@ -4,6 +4,63 @@ use std::io;
 use std::path::PathBuf;
 
 const INDEX_DESCRIPTION_CHARS: usize = 160;
+const LOCAL_DIR: &str = ".agents/skills";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Global,
+    Local,
+}
+
+impl Origin {
+    fn label(self) -> &'static str {
+        match self {
+            Origin::Global => "global",
+            Origin::Local => "local",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Off,
+    Global,
+    Local,
+    All,
+}
+
+impl Scope {
+    pub fn parse(text: &str) -> Option<Scope> {
+        match text {
+            "global" => Some(Scope::Global),
+            "local" => Some(Scope::Local),
+            "all" => Some(Scope::All),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Scope::Off => "desactivados",
+            Scope::Global => "globales",
+            Scope::Local => "locales",
+            Scope::All => "globales y locales",
+        }
+    }
+
+    pub fn enabled(self) -> bool {
+        self != Scope::Off
+    }
+
+    fn includes(self, origin: Origin) -> bool {
+        match self {
+            Scope::Off => false,
+            Scope::Global => origin == Origin::Global,
+            Scope::Local => origin == Origin::Local,
+            Scope::All => true,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Skill {
@@ -11,17 +68,22 @@ pub struct Skill {
     pub description: String,
     pub path: PathBuf,
     pub model_invocable: bool,
+    pub origin: Origin,
 }
 
 pub enum Expanded {
     List(String),
-    Enable(bool),
+    Enable(Scope),
     Turn(String),
     Error(String),
 }
 
-pub fn default_dirs() -> Vec<PathBuf> {
-    match env::var("LIGHT_SKILLS_DIRS") {
+pub fn default_sources() -> Vec<(Origin, PathBuf)> {
+    let mut sources = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        sources.push((Origin::Local, cwd.join(LOCAL_DIR)));
+    }
+    let global: Vec<PathBuf> = match env::var("LIGHT_SKILLS_DIRS") {
         Ok(value) => value
             .split(':')
             .filter(|dir| !dir.is_empty())
@@ -30,12 +92,29 @@ pub fn default_dirs() -> Vec<PathBuf> {
         Err(_) => env::var_os("HOME")
             .map(|home| vec![PathBuf::from(home).join(".agents/skills")])
             .unwrap_or_default(),
+    };
+    sources.extend(global.into_iter().map(|dir| (Origin::Global, dir)));
+    sources
+}
+
+pub fn scope_from_args(args: &[String]) -> Result<Scope, String> {
+    let Some(arg) = args.iter().find(|arg| arg.starts_with("--skills")) else {
+        return Ok(Scope::Off);
+    };
+    if arg == "--skills" {
+        return Ok(Scope::All);
+    }
+    match arg.strip_prefix("--skills=") {
+        Some(name) => Scope::parse(name).ok_or_else(|| {
+            format!("--skills: ámbito desconocido «{name}» (usa global, local o all)")
+        }),
+        None => Err(format!("argumento desconocido: {arg}")),
     }
 }
 
-pub fn discover(dirs: &[PathBuf]) -> Vec<Skill> {
+pub fn discover(sources: &[(Origin, PathBuf)]) -> Vec<Skill> {
     let mut skills: Vec<Skill> = Vec::new();
-    for dir in dirs {
+    for (origin, dir) in sources {
         let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
@@ -59,6 +138,7 @@ pub fn discover(dirs: &[PathBuf]) -> Vec<Skill> {
                 description: front.description,
                 path,
                 model_invocable: front.model_invocable,
+                origin: *origin,
             });
         }
     }
@@ -75,8 +155,11 @@ impl Skill {
     }
 }
 
-pub fn index(skills: &[Skill]) -> String {
-    let listed: Vec<&Skill> = skills.iter().filter(|s| s.model_invocable).collect();
+pub fn index(skills: &[Skill], scope: Scope) -> String {
+    let listed: Vec<&Skill> = skills
+        .iter()
+        .filter(|s| s.model_invocable && scope.includes(s.origin))
+        .collect();
     if listed.is_empty() {
         return String::new();
     }
@@ -96,16 +179,22 @@ Files a skill refers to are relative to the skill's directory.\n",
     section
 }
 
-pub fn expand(input: &str, skills: &[Skill], enabled: bool) -> Option<Expanded> {
+pub fn expand(input: &str, skills: &[Skill], scope: Scope) -> Option<Expanded> {
     let input = input.trim();
     if input == "/skills" {
-        return Some(Expanded::List(list(skills, enabled)));
-    }
-    if input == "/skills on" {
-        return Some(Expanded::Enable(true));
+        return Some(Expanded::List(list(skills, scope)));
     }
     if input == "/skills off" {
-        return Some(Expanded::Enable(false));
+        return Some(Expanded::Enable(Scope::Off));
+    }
+    if let Some(rest) = input.strip_prefix("/skills on") {
+        return Some(match rest.trim() {
+            "" => Expanded::Enable(Scope::All),
+            name => match Scope::parse(name) {
+                Some(scope) => Expanded::Enable(scope),
+                None => Expanded::Error(format!("Uso: /skills on [global|local|all], no «{name}»")),
+            },
+        });
     }
     if input == "/skill" {
         return Some(Expanded::Error("Uso: /skill <nombre> [tarea]".to_string()));
@@ -136,14 +225,15 @@ pub fn expand(input: &str, skills: &[Skill], enabled: bool) -> Option<Expanded> 
     })
 }
 
-fn list(skills: &[Skill], enabled: bool) -> String {
+fn list(skills: &[Skill], scope: Scope) -> String {
     if skills.is_empty() {
-        return "No hay skills. Crea <dir>/<nombre>/SKILL.md en ~/.agents/skills o en LIGHT_SKILLS_DIRS."
+        return "No hay skills. Crea <dir>/<nombre>/SKILL.md en ./.agents/skills, ~/.agents/skills o en LIGHT_SKILLS_DIRS."
             .to_string();
     }
-    let state = if enabled { "activados" } else { "desactivados" };
-    let mut out =
-        format!("Skills para el modelo: {state} (/skills on | /skills off).\nSkills disponibles:");
+    let mut out = format!(
+        "Skills para el modelo: {} (/skills on [global|local|all] | /skills off).\nSkills disponibles:",
+        scope.label()
+    );
     for skill in skills {
         let manual = if skill.model_invocable {
             ""
@@ -151,8 +241,9 @@ fn list(skills: &[Skill], enabled: bool) -> String {
             " (solo manual)"
         };
         out.push_str(&format!(
-            "\n  {}{manual}: {}",
+            "\n  {} [{}]{manual}: {}",
             skill.name,
+            skill.origin.label(),
             truncate(&skill.description, INDEX_DESCRIPTION_CHARS)
         ));
     }
@@ -242,7 +333,12 @@ mod tests {
             description: format!("desc de {name}"),
             path: PathBuf::from(format!("/skills/{name}/SKILL.md")),
             model_invocable: invocable,
+            origin: Origin::Global,
         }
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| arg.to_string()).collect()
     }
 
     #[test]
@@ -258,30 +354,35 @@ mod tests {
     fn body_strips_the_frontmatter() {
         let dir = temp_dir("body");
         write_skill(&dir, "demo", "---\nname: demo\n---\n# Cuerpo\ntexto\n");
-        let skill = discover(std::slice::from_ref(&dir)).remove(0);
+        let skill = discover(&[(Origin::Global, dir.clone())]).remove(0);
         assert_eq!(skill.body().unwrap(), "# Cuerpo\ntexto\n");
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn discover_skips_invalid_and_duplicate_skills() {
-        let first = temp_dir("first");
-        let second = temp_dir("second");
-        write_skill(&first, "uno", "---\nname: uno\ndescription: primero\n---\n");
-        write_skill(&first, "roto", "sin frontmatter");
+    fn discover_skips_invalid_and_duplicate_skills_and_local_wins() {
+        let local = temp_dir("local");
+        let global = temp_dir("global");
+        write_skill(&local, "uno", "---\nname: uno\ndescription: primero\n---\n");
+        write_skill(&local, "roto", "sin frontmatter");
         write_skill(
-            &second,
+            &global,
             "uno-copia",
             "---\nname: uno\ndescription: segundo\n---\n",
         );
-        write_skill(&second, "dos", "---\nname: dos\ndescription: otro\n---\n");
+        write_skill(&global, "dos", "---\nname: dos\ndescription: otro\n---\n");
 
-        let skills = discover(&[first.clone(), second.clone()]);
+        let skills = discover(&[
+            (Origin::Local, local.clone()),
+            (Origin::Global, global.clone()),
+        ]);
         let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["dos", "uno"]);
         assert_eq!(skills[1].description, "primero");
-        fs::remove_dir_all(first).unwrap();
-        fs::remove_dir_all(second).unwrap();
+        assert_eq!(skills[1].origin, Origin::Local);
+        assert_eq!(skills[0].origin, Origin::Global);
+        fs::remove_dir_all(local).unwrap();
+        fs::remove_dir_all(global).unwrap();
     }
 
     #[test]
@@ -289,36 +390,77 @@ mod tests {
         let mut long = sample("largo", true);
         long.description = "x".repeat(400);
         let skills = vec![sample("visible", true), sample("manual", false), long];
-        let section = index(&skills);
+        let section = index(&skills, Scope::All);
         assert!(section.contains("- visible: desc de visible"));
         assert!(!section.contains("manual"));
         assert!(section.contains('…'));
-        assert!(index(&[sample("manual", false)]).is_empty());
+        assert!(index(&[sample("manual", false)], Scope::All).is_empty());
     }
 
     #[test]
-    fn skills_command_lists_available_skills() {
-        let skills = vec![sample("visible", true), sample("manual", false)];
-        match expand("/skills", &skills, false) {
+    fn index_respects_the_scope() {
+        let mut local = sample("local", true);
+        local.origin = Origin::Local;
+        let skills = vec![sample("global", true), local];
+        assert!(index(&skills, Scope::Off).is_empty());
+        let only_local = index(&skills, Scope::Local);
+        assert!(only_local.contains("- local:") && !only_local.contains("- global:"));
+        let only_global = index(&skills, Scope::Global);
+        assert!(only_global.contains("- global:") && !only_global.contains("- local:"));
+        let both = index(&skills, Scope::All);
+        assert!(both.contains("- global:") && both.contains("- local:"));
+    }
+
+    #[test]
+    fn skills_command_lists_available_skills_with_their_origin() {
+        let mut local = sample("propio", true);
+        local.origin = Origin::Local;
+        let skills = vec![sample("visible", true), sample("manual", false), local];
+        match expand("/skills", &skills, Scope::Off) {
             Some(Expanded::List(text)) => {
-                assert!(text.contains("visible: desc de visible"));
-                assert!(text.contains("manual (solo manual)"));
+                assert!(text.contains("desactivados"));
+                assert!(text.contains("visible [global]: desc de visible"));
+                assert!(text.contains("manual [global] (solo manual)"));
+                assert!(text.contains("propio [local]"));
             }
             _ => panic!("expected a list"),
         }
     }
 
     #[test]
-    fn skills_on_and_off_toggle_the_model_index() {
+    fn skills_on_and_off_take_an_optional_scope() {
         let skills = vec![sample("demo", true)];
         assert!(matches!(
-            expand("/skills on", &skills, false),
-            Some(Expanded::Enable(true))
+            expand("/skills on", &skills, Scope::Off),
+            Some(Expanded::Enable(Scope::All))
         ));
         assert!(matches!(
-            expand("/skills off", &skills, true),
-            Some(Expanded::Enable(false))
+            expand("/skills on local", &skills, Scope::Off),
+            Some(Expanded::Enable(Scope::Local))
         ));
+        assert!(matches!(
+            expand("/skills on global", &skills, Scope::All),
+            Some(Expanded::Enable(Scope::Global))
+        ));
+        assert!(matches!(
+            expand("/skills off", &skills, Scope::All),
+            Some(Expanded::Enable(Scope::Off))
+        ));
+        assert!(matches!(
+            expand("/skills on nope", &skills, Scope::Off),
+            Some(Expanded::Error(_))
+        ));
+    }
+
+    #[test]
+    fn skills_flag_parses_the_scope() {
+        assert_eq!(scope_from_args(&args(&["--plain"])), Ok(Scope::Off));
+        assert_eq!(scope_from_args(&args(&["--skills"])), Ok(Scope::All));
+        assert_eq!(
+            scope_from_args(&args(&["--skills=local"])),
+            Ok(Scope::Local)
+        );
+        assert!(scope_from_args(&args(&["--skills=x"])).is_err());
     }
 
     #[test]
@@ -329,8 +471,8 @@ mod tests {
             "demo",
             "---\nname: demo\ndescription: d\n---\nPASO 1\n",
         );
-        let skills = discover(std::slice::from_ref(&dir));
-        match expand("/skill demo revisa main.rs", &skills, false) {
+        let skills = discover(&[(Origin::Global, dir.clone())]);
+        match expand("/skill demo revisa main.rs", &skills, Scope::Off) {
             Some(Expanded::Turn(message)) => {
                 assert!(message.contains("PASO 1"));
                 assert!(!message.contains("name: demo"));
@@ -345,10 +487,10 @@ mod tests {
     fn unknown_skill_is_an_error_and_plain_text_is_ignored() {
         let skills = vec![sample("demo", true)];
         assert!(matches!(
-            expand("/skill nope", &skills, false),
+            expand("/skill nope", &skills, Scope::Off),
             Some(Expanded::Error(_))
         ));
-        assert!(expand("hola", &skills, false).is_none());
-        assert!(expand("/skillsx", &skills, false).is_none());
+        assert!(expand("hola", &skills, Scope::Off).is_none());
+        assert!(expand("/skillsx", &skills, Scope::Off).is_none());
     }
 }
