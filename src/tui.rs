@@ -1,5 +1,6 @@
 use crate::agent::Agent;
 use crate::budget::Budget;
+use crate::commands::{self, Command};
 use crate::markdown;
 use crate::skills::{self, Expanded, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
@@ -9,6 +10,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use std::error::Error;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +27,9 @@ const HELP: &str = "Atajos:
   Esc cancela el turno en curso · Ctrl+O expandir o contraer salidas
   Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
-  /clear  borra la conversación y el contexto del modelo
+  /new              conversación nueva: sesión nueva, presupuesto a cero
+  /compact          resume la conversación para liberar contexto
+  /clear            borra la pantalla y el contexto del modelo
   /skills           lista los skills y si el modelo los usa
   /skills on|off    activa o desactiva los skills para el modelo
   /skill <nombre>   usa un skill, con una tarea opcional
@@ -45,6 +49,8 @@ pub struct Info {
 enum Request {
     Turn(String),
     Clear,
+    New,
+    Compact,
     SetSkills(bool),
 }
 
@@ -103,21 +109,51 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     result
 }
 
+fn outcome_of(result: Result<String, Box<dyn Error>>) -> Outcome {
+    match result {
+        Ok(text) => Outcome::Text(text),
+        Err(err) if err.is::<crate::agent::Cancelled>() => Outcome::Cancelled,
+        Err(err) => Outcome::Failed(err.to_string()),
+    }
+}
+
 fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<UiMsg>) {
     thread::spawn(move || {
         for request in requests {
             match request {
                 Request::Clear => agent.clear(),
                 Request::SetSkills(on) => agent.set_skills(on),
+                Request::New => {
+                    let message = match agent.new_conversation() {
+                        Ok(session_dir) => UiMsg::Reset {
+                            budget: agent.budget(),
+                            session_dir,
+                        },
+                        Err(err) => UiMsg::Done {
+                            outcome: Outcome::Failed(format!("No se pudo crear la sesión: {err}")),
+                            budget: agent.budget(),
+                        },
+                    };
+                    if events.send(message).is_err() {
+                        break;
+                    }
+                }
                 Request::Turn(input) => {
                     let mut ui = ChannelUi(events.clone());
-                    let outcome = match agent.turn(&input, &mut ui) {
-                        Ok(text) => Outcome::Text(text),
-                        Err(err) if err.is::<crate::agent::Cancelled>() => Outcome::Cancelled,
-                        Err(err) => Outcome::Failed(err.to_string()),
-                    };
+                    let result = agent.turn(&input, &mut ui);
                     let done = UiMsg::Done {
-                        outcome,
+                        outcome: outcome_of(result),
+                        budget: agent.budget(),
+                    };
+                    if events.send(done).is_err() {
+                        break;
+                    }
+                }
+                Request::Compact => {
+                    let mut ui = ChannelUi(events.clone());
+                    let result = agent.compact(&mut ui);
+                    let done = UiMsg::Done {
+                        outcome: outcome_of(result),
                         budget: agent.budget(),
                     };
                     if events.send(done).is_err() {
@@ -210,6 +246,16 @@ impl App {
                     }
                 }
                 UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
+                UiMsg::Reset {
+                    budget,
+                    session_dir,
+                } => {
+                    self.budget = budget;
+                    self.push(
+                        Kind::Info,
+                        format!("Nueva conversación · sesión: {session_dir}"),
+                    );
+                }
                 UiMsg::Done { outcome, budget } => {
                     self.busy = false;
                     self.cancelling = false;
@@ -355,18 +401,29 @@ impl App {
     }
 
     fn command(&mut self, text: &str) {
-        match text {
-            "/exit" | "/quit" => self.should_quit = true,
-            "/clear" => {
+        match commands::parse(text) {
+            Some(Command::Exit) => self.should_quit = true,
+            Some(Command::Clear) => {
                 self.entries.clear();
                 let _ = self.requests.send(Request::Clear);
                 self.push(Kind::Info, "Conversación borrada.");
             }
-            "/help" => self.push(Kind::Info, HELP),
-            other => self.push(
+            Some(Command::New) => {
+                self.entries.clear();
+                let _ = self.requests.send(Request::New);
+            }
+            Some(Command::Compact) => {
+                self.busy = true;
+                self.cancel.store(false, Ordering::SeqCst);
+                self.push(Kind::Info, "Compactando la conversación…");
+                let _ = self.requests.send(Request::Compact);
+            }
+            Some(Command::Help) => self.push(Kind::Info, HELP),
+            Some(Command::Unknown(other)) => self.push(
                 Kind::Error,
                 format!("Comando desconocido: {other}. Prueba /help."),
             ),
+            None => {}
         }
     }
 
