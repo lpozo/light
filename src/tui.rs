@@ -196,11 +196,6 @@ impl App {
             events,
             should_quit: false,
         };
-        app.push(
-            Kind::Info,
-            format!("modelo {} · /help para ayuda", app.info.model),
-        );
-        app.push(Kind::Info, format!("sesión {}", app.info.session_dir));
         let warnings = app.info.warnings.clone();
         for warning in warnings {
             app.push(Kind::Error, format!("MCP: no se pudo conectar a {warning}"));
