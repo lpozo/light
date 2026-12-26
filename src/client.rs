@@ -24,6 +24,22 @@ struct Provider {
 }
 
 impl Provider {
+    fn from_config(config: ProviderConfig) -> Self {
+        let auth = match config.api_key_env {
+            None => Auth::None,
+            Some(var) => match env::var(&var) {
+                Ok(key) => Auth::Key(key),
+                Err(_) => Auth::Missing(var),
+            },
+        };
+        Self {
+            name: config.name,
+            base_url: config.base_url,
+            auth,
+            default_model: config.model,
+        }
+    }
+
     fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder, String> {
         match &self.auth {
             Auth::None => Ok(request),
@@ -36,8 +52,9 @@ impl Provider {
 pub struct Client {
     http: reqwest::blocking::Client,
     providers: Vec<Provider>,
-    active: usize,
+    active: Option<usize>,
     pub model: String,
+    config_path: Option<PathBuf>,
     state_path: Option<PathBuf>,
 }
 
@@ -48,45 +65,34 @@ pub struct Reply {
 
 impl Client {
     pub fn load() -> Result<Self, String> {
-        let config = providers::config_path()
+        let config_path = providers::config_path()
             .ok_or("No se encuentra HOME; define LIGHT_PROVIDERS_CONFIG.")?;
-        let configs = providers::load_providers(&config)?;
+        let configs = providers::load_providers(&config_path)?;
         let state_path = providers::state_path();
         let saved = state_path.as_deref().and_then(providers::load_state);
-        Self::new(configs, saved, state_path)
+        Self::new(configs, saved, Some(config_path), state_path)
     }
 
     fn new(
         configs: Vec<ProviderConfig>,
         saved: Option<(String, String)>,
+        config_path: Option<PathBuf>,
         state_path: Option<PathBuf>,
     ) -> Result<Self, String> {
-        if configs.is_empty() {
-            return Err("No hay proveedores configurados.".to_string());
-        }
-        let providers: Vec<Provider> = configs
-            .into_iter()
-            .map(|config| Provider {
-                auth: match config.api_key_env {
-                    None => Auth::None,
-                    Some(var) => match env::var(&var) {
-                        Ok(key) => Auth::Key(key),
-                        Err(_) => Auth::Missing(var),
-                    },
-                },
-                name: config.name,
-                base_url: config.base_url,
-                default_model: config.model,
-            })
-            .collect();
-        let (active, model) = saved
-            .and_then(|(name, model)| {
-                providers
-                    .iter()
-                    .position(|provider| provider.name == name)
-                    .map(|index| (index, model))
-            })
-            .unwrap_or_else(|| (0, providers[0].default_model.clone()));
+        let providers: Vec<Provider> = configs.into_iter().map(Provider::from_config).collect();
+        let saved = saved.and_then(|(name, model)| {
+            providers
+                .iter()
+                .position(|provider| provider.name == name)
+                .map(|index| (index, model))
+        });
+        let (active, model) = match saved {
+            Some((index, model)) => (Some(index), model),
+            None => match providers.first() {
+                Some(first) => (Some(0), first.default_model.clone()),
+                None => (None, String::new()),
+            },
+        };
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()
@@ -96,6 +102,7 @@ impl Client {
             providers,
             active,
             model,
+            config_path,
             state_path,
         })
     }
@@ -111,12 +118,45 @@ impl Client {
             }],
             None,
             None,
+            None,
         )
         .unwrap()
     }
 
-    pub fn active_provider(&self) -> &str {
-        &self.providers[self.active].name
+    pub fn active_provider(&self) -> Option<&str> {
+        self.active.map(|index| self.providers[index].name.as_str())
+    }
+
+    pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
+        if let Some(path) = &self.config_path {
+            providers::save_provider(path, &config)
+                .map_err(|err| format!("No se pudo guardar {}: {err}", path.display()))?;
+        }
+        let name = config.name.clone();
+        let model = config.model.clone();
+        let provider = Provider::from_config(config);
+        let missing = match &provider.auth {
+            Auth::Missing(var) => Some(var.clone()),
+            _ => None,
+        };
+        match self.providers.iter().position(|p| p.name == name) {
+            Some(index) => self.providers[index] = provider,
+            None => self.providers.push(provider),
+        }
+        let activated = self.active.is_none();
+        if activated {
+            self.select(&name, &model)?;
+        }
+        let mut message = format!("Proveedor «{name}» guardado.");
+        if !activated {
+            message.push_str(" Elígelo con /model.");
+        }
+        if let Some(var) = missing {
+            message.push_str(&format!(
+                " Define {var} en tu shell y reinicia light para usarlo."
+            ));
+        }
+        Ok(message)
     }
 
     pub fn provider_names(&self) -> Vec<&str> {
@@ -128,12 +168,15 @@ impl Client {
 
     pub fn select(&mut self, provider: &str, model: &str) -> Result<(), String> {
         let Some(index) = self.providers.iter().position(|p| p.name == provider) else {
-            return Err(format!(
-                "No hay proveedor «{provider}». Proveedores: {}.",
-                self.provider_names().join(", ")
-            ));
+            return Err(match self.provider_names().as_slice() {
+                [] => providers::NO_PROVIDERS.to_string(),
+                names => format!(
+                    "No hay proveedor «{provider}». Proveedores: {}.",
+                    names.join(", ")
+                ),
+            });
         };
-        self.active = index;
+        self.active = Some(index);
         self.model = model.to_string();
         if let Some(path) = &self.state_path {
             let _ = providers::save_state(path, provider, model);
@@ -184,7 +227,10 @@ impl Client {
         if !tools.is_empty() {
             body["tools"] = Value::Array(tools.to_vec());
         }
-        let provider = &self.providers[self.active];
+        let Some(index) = self.active else {
+            return Err(providers::NO_PROVIDERS.into());
+        };
+        let provider = &self.providers[index];
         let response = provider
             .authorize(
                 self.http

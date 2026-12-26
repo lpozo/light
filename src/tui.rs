@@ -3,6 +3,8 @@ use crate::budget::Budget;
 use crate::commands::{self, Command};
 use crate::markdown;
 use crate::models::{Catalog, Choice};
+use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
+use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -32,6 +34,7 @@ Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
   /compact          resume la conversación para liberar contexto
   /model [proveedor] [modelo]  lista los modelos o cambia de modelo
+  /provider         añade un proveedor (se guarda en providers.json)
   /clear            borra la pantalla y el contexto del modelo
   /skills           lista los skills y si el modelo los usa
   /skills on [global|local|all]  activa skills para el modelo (por defecto, todos)
@@ -48,6 +51,8 @@ pub struct Info {
     pub warnings: Vec<String>,
     pub skills: Vec<Skill>,
     pub skills_scope: Scope,
+    pub has_providers: bool,
+    pub providers_path: String,
 }
 
 enum Request {
@@ -59,6 +64,7 @@ enum Request {
     Compact,
     Model(String),
     SetSkills(Scope),
+    AddProvider(ProviderConfig),
 }
 
 enum Kind {
@@ -155,6 +161,7 @@ pub struct App {
     expand: bool,
     approval: Option<Approval>,
     picker: Option<Picker>,
+    provider_form: Option<ProviderForm>,
     budget: Budget,
     info: Info,
     requests: Sender<Request>,
@@ -192,7 +199,30 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
                 Request::Clear => agent.clear(),
                 Request::SetSkills(on) => agent.set_skills(on),
                 Request::ModelCatalog => {
-                    if events.send(UiMsg::Catalog(agent.catalog())).is_err() {
+                    let message = if agent.has_providers() {
+                        UiMsg::Catalog(agent.catalog())
+                    } else {
+                        UiMsg::Info(providers::NO_PROVIDERS.to_string())
+                    };
+                    if events.send(message).is_err() {
+                        break;
+                    }
+                }
+                Request::AddProvider(config) => {
+                    let message = match agent.add_provider(config) {
+                        Ok(text) => UiMsg::Info(text),
+                        Err(err) => UiMsg::Done {
+                            outcome: Outcome::Failed(err),
+                            budget: agent.budget(),
+                        },
+                    };
+                    if events.send(message).is_err() {
+                        break;
+                    }
+                    if events
+                        .send(UiMsg::Model(agent.model().to_string()))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -288,6 +318,7 @@ impl App {
             expand: false,
             approval: None,
             picker: None,
+            provider_form: None,
             budget: Budget {
                 limit_tokens: 200_000,
                 ..Budget::default()
@@ -300,6 +331,16 @@ impl App {
         let warnings = app.info.warnings.clone();
         for warning in warnings {
             app.push(Kind::Error, format!("MCP: no se pudo conectar a {warning}"));
+        }
+        if !app.info.has_providers {
+            app.push(
+                Kind::Info,
+                format!(
+                    "No hay proveedores configurados. Añade uno; se guarda en {}.",
+                    app.info.providers_path
+                ),
+            );
+            app.provider_form = Some(ProviderForm::default());
         }
         app
     }
@@ -419,6 +460,10 @@ impl App {
             self.on_approval_key(key);
             return;
         }
+        if self.provider_form.is_some() {
+            self.on_form_key(key);
+            return;
+        }
         if self.picker.is_some() {
             self.on_picker_key(key);
             return;
@@ -533,6 +578,16 @@ impl App {
                 self.push(Kind::Info, "Compactando la conversación…");
                 let _ = self.requests.send(Request::Compact);
             }
+            Some(Command::Provider) => {
+                if self.busy {
+                    self.push(
+                        Kind::Info,
+                        "Espera a que termine el turno para añadir un proveedor.",
+                    );
+                } else {
+                    self.provider_form = Some(ProviderForm::default());
+                }
+            }
             Some(Command::Help) => self.push(Kind::Info, HELP),
             Some(Command::Model(args)) if args.is_empty() => {
                 let _ = self.requests.send(Request::ModelCatalog);
@@ -636,8 +691,35 @@ impl App {
         if let Some(picker) = &self.picker {
             render_picker(frame, transcript, picker);
         }
+        if let Some(form) = &self.provider_form {
+            render_provider_form(frame, area, form, &self.info.providers_path);
+        }
         if let Some(approval) = &self.approval {
             render_approval(frame, area, &approval.label);
+        }
+    }
+
+    fn on_form_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Esc {
+            self.provider_form = None;
+            return;
+        }
+        let Some(form) = self.provider_form.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Enter if form.is_last() => match form.config() {
+                Ok(config) => {
+                    self.provider_form = None;
+                    let _ = self.requests.send(Request::AddProvider(config));
+                }
+                Err(err) => form.error = Some(err),
+            },
+            KeyCode::Enter | KeyCode::Tab | KeyCode::Down => form.next(),
+            KeyCode::Up | KeyCode::BackTab => form.previous(),
+            KeyCode::Backspace => form.backspace(),
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => form.type_char(c),
+            _ => {}
         }
     }
 
@@ -793,7 +875,7 @@ impl App {
             area,
         );
         let x = area.x + 1 + cursor_col as u16;
-        let y = area.y + 1 + (cursor_row - offset) as u16;
+        let y = area.y + 1 + cursor_row.saturating_sub(offset) as u16;
         frame.set_cursor_position(Position::new(x, y));
     }
 
@@ -857,6 +939,60 @@ fn render_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
     let block = Block::bordered()
         .title(title)
         .title_bottom(" ↑↓ mover · escribe para filtrar · Enter elegir · Esc cerrar ")
+        .cyan();
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+fn render_provider_form(frame: &mut Frame, area: Rect, form: &ProviderForm, path: &str) {
+    let mut lines = Vec::new();
+    for (index, label) in FIELDS.iter().enumerate() {
+        let focused = index == form.focus;
+        let mut value = form.value(index).to_string();
+        if focused {
+            value.push('▏');
+        }
+        let label_style = if focused {
+            Style::new().bold()
+        } else {
+            Style::new()
+        };
+        let mut spans = vec![
+            Span::styled(format!(" {label:<22}"), label_style),
+            Span::raw(value),
+        ];
+        if index == KEY_FIELD
+            && let Some(set) = form.key_state()
+        {
+            let status = if set {
+                "✓ definida en el entorno"
+            } else {
+                "no definida en el entorno"
+            };
+            spans.push(Span::styled(format!("  {status}"), Style::new().dim()));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        format!(" {}", HINTS[form.focus]),
+        Style::new().dim(),
+    )));
+    if let Some(error) = &form.error {
+        lines.push(Line::from(Span::styled(
+            format!(" {error}"),
+            Style::new().red(),
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        format!(" Se guarda en {path}"),
+        Style::new().dim(),
+    )));
+
+    let popup = centered(area, 90, lines.len() as u16 + 2);
+    frame.render_widget(Clear, popup);
+    let block = Block::bordered()
+        .title(" nuevo proveedor ")
+        .title_bottom(" ↑↓ campo · Enter siguiente o guardar · Esc cancelar ")
         .cyan();
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
@@ -1048,6 +1184,10 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     fn app() -> (App, Receiver<Request>, Sender<UiMsg>) {
+        app_with(true)
+    }
+
+    fn app_with(has_providers: bool) -> (App, Receiver<Request>, Sender<UiMsg>) {
         let (requests_tx, requests_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
         let info = Info {
@@ -1058,6 +1198,8 @@ mod tests {
             warnings: Vec::new(),
             skills: Vec::new(),
             skills_scope: Scope::Off,
+            has_providers,
+            providers_path: "/tmp/providers.json".to_string(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         (
@@ -1133,6 +1275,85 @@ mod tests {
         press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE);
         assert_eq!(answer.try_recv(), Ok(false));
         assert!(app.approval.is_none());
+    }
+
+    #[test]
+    fn provider_form_opens_from_the_command_and_closes_with_esc() {
+        let (mut app, requests, _events) = app();
+        type_text(&mut app, "/provider");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.provider_form.is_some());
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.provider_form.is_none());
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn provider_form_sends_the_provider_when_the_last_field_is_confirmed() {
+        let (mut app, requests, _events) = app();
+        type_text(&mut app, "/provider");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "ollama");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "http://localhost:11434/v1");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "qwen3.5:latest");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.provider_form.is_none());
+        match requests.try_recv() {
+            Ok(Request::AddProvider(config)) => {
+                assert_eq!(config.name, "ollama");
+                assert_eq!(config.model, "qwen3.5:latest");
+                assert_eq!(config.api_key_env, None);
+            }
+            _ => panic!("se esperaba AddProvider"),
+        }
+    }
+
+    #[test]
+    fn invalid_provider_keeps_the_form_open_with_the_reason() {
+        let (mut app, requests, _events) = app();
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "/provider");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        type_text(&mut app, "ollama");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let form = app
+            .provider_form
+            .as_ref()
+            .expect("el formulario sigue abierto");
+        assert_eq!(
+            form.error.as_deref(),
+            Some("La URL base debe empezar por http:// o https://.")
+        );
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn without_providers_the_form_opens_at_start() {
+        let (app, _requests, _events) = app_with(false);
+        assert!(app.provider_form.is_some());
+    }
+
+    #[test]
+    fn provider_form_is_drawn_with_its_fields_and_key_hint() {
+        let (app, _requests, _events) = app_with(false);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("nuevo proveedor"));
+        assert!(screen.contains("Variable de la clave"));
+        assert!(screen.contains("Esc cancelar"));
     }
 
     #[test]

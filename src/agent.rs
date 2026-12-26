@@ -3,6 +3,7 @@ use crate::client::Client;
 use crate::context::Context;
 use crate::mcp::Mcp;
 use crate::models;
+use crate::providers::ProviderConfig;
 use crate::session::Session;
 use crate::skills::{self, Scope, Skill};
 use crate::tools::{bash_tool, run_bash};
@@ -137,6 +138,14 @@ impl Agent {
 
     pub fn catalog(&self) -> models::Catalog {
         models::catalog(&self.client)
+    }
+
+    pub fn has_providers(&self) -> bool {
+        !self.client.provider_names().is_empty()
+    }
+
+    pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
+        self.client.add_provider(config)
     }
 
     pub fn select_model(&mut self, provider: &str, model: &str) -> String {

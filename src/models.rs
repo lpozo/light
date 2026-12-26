@@ -1,4 +1,5 @@
 use crate::client::Client;
+use crate::providers;
 
 const LIST_LIMIT: usize = 20;
 const MATCH_LIMIT: usize = 30;
@@ -31,13 +32,16 @@ pub fn catalog(client: &Client) -> Catalog {
         choices,
         notes,
         active: Choice {
-            provider: client.active_provider().to_string(),
+            provider: client.active_provider().unwrap_or_default().to_string(),
             model: client.model.clone(),
         },
     }
 }
 
 pub fn command(client: &mut Client, args: &str) -> String {
+    if client.provider_names().is_empty() {
+        return providers::NO_PROVIDERS.to_string();
+    }
     let words: Vec<&str> = args.split_whitespace().collect();
     match words.as_slice() {
         [] => listing(client),
@@ -48,7 +52,7 @@ pub fn command(client: &mut Client, args: &str) -> String {
 }
 
 fn listing(client: &Client) -> String {
-    let active = client.active_provider();
+    let active = client.active_provider().unwrap_or_default();
     let current = client.model.as_str();
     let mut out = String::new();
     for name in client.provider_names() {
@@ -96,7 +100,7 @@ fn find(client: &mut Client, text: &str) -> String {
         })
         .collect();
 
-    let active = client.active_provider().to_string();
+    let active = client.active_provider().unwrap_or_default().to_string();
     let exact = catalog
         .iter()
         .find(|(name, models)| *name == active && models.iter().any(|m| m == text))

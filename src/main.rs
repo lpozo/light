@@ -7,6 +7,7 @@ mod ctx;
 mod markdown;
 mod mcp;
 mod models;
+mod provider_form;
 mod providers;
 mod session;
 mod skills;
@@ -51,14 +52,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("{err}");
         std::process::exit(2);
     });
+    let has_providers = !client.provider_names().is_empty();
+    let providers_path = providers::config_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
     let info = tui::Info {
-        model: client.model.clone(),
+        model: if has_providers {
+            client.model.clone()
+        } else {
+            "sin proveedor".to_string()
+        },
         session_dir: session.dir().display().to_string(),
         mcp_servers: mcp.server_count(),
         mcp_tools: mcp.tool_count(),
         warnings,
         skills: skills.clone(),
         skills_scope,
+        has_providers,
+        providers_path,
     };
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
     agent.set_skills(skills_scope);
@@ -76,6 +87,12 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
         "light · modelo: {} · sesión: {}",
         info.model, info.session_dir
     );
+    if !info.has_providers {
+        println!(
+            "Sin proveedores configurados. Añádelos desde la TUI (/provider) o edita {}.",
+            info.providers_path
+        );
+    }
     for warning in &info.warnings {
         eprintln!("mcp: no se pudo conectar a {warning}");
     }
@@ -142,7 +159,14 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 }
                 Some(Command::Help) => {
                     println!(
-                        "Comandos: /new, /compact, /model, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                        "Comandos: /new, /compact, /model, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                    );
+                    continue;
+                }
+                Some(Command::Provider) => {
+                    println!(
+                        "Los proveedores se añaden desde la TUI con /provider. Archivo: {}\n",
+                        info.providers_path
                     );
                     continue;
                 }
