@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::env;
@@ -6,7 +6,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const EXAMPLE: &str = r#"{
+#[cfg(test)]
+const EXAMPLE: &str = r#"{
   "providers": {
     "ollama": { "base_url": "http://localhost:11434/v1", "model": "qwen3.5:latest" },
     "openrouter": {
@@ -17,15 +18,17 @@ pub const EXAMPLE: &str = r#"{
   }
 }"#;
 
-#[derive(Deserialize)]
+pub const NO_PROVIDERS: &str = "No hay proveedores configurados. Usa /provider para añadir uno.";
+
+#[derive(Deserialize, Serialize, Default)]
 struct ConfigFile {
     providers: BTreeMap<String, ProviderFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct ProviderFile {
     base_url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     api_key_env: Option<String>,
     model: String,
 }
@@ -56,22 +59,11 @@ fn home_file(name: &str) -> Option<PathBuf> {
 pub fn load_providers(path: &Path) -> Result<Vec<ProviderConfig>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err(format!(
-                "No hay proveedores configurados. Crea {} con este formato:\n{EXAMPLE}",
-                path.display()
-            ));
-        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(format!("No se pudo leer {}: {err}", path.display())),
     };
     let file: ConfigFile =
         serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))?;
-    if file.providers.is_empty() {
-        return Err(format!(
-            "{} no define ningún proveedor. Ejemplo:\n{EXAMPLE}",
-            path.display()
-        ));
-    }
     Ok(file
         .providers
         .into_iter()
@@ -82,6 +74,27 @@ pub fn load_providers(path: &Path) -> Result<Vec<ProviderConfig>, String> {
             model: provider.model,
         })
         .collect())
+}
+
+pub fn save_provider(path: &Path, config: &ProviderConfig) -> io::Result<()> {
+    let mut file = match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<ConfigFile>(&text).map_err(io::Error::other)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => ConfigFile::default(),
+        Err(err) => return Err(err),
+    };
+    file.providers.insert(
+        config.name.clone(),
+        ProviderFile {
+            base_url: config.base_url.clone(),
+            api_key_env: config.api_key_env.clone(),
+            model: config.model.clone(),
+        },
+    );
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
+    fs::write(path, format!("{text}\n"))
 }
 
 pub fn load_state(path: &Path) -> Option<(String, String)> {
@@ -133,11 +146,30 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_explains_how_to_configure_providers() {
+    fn missing_file_means_no_providers() {
         let path = env::temp_dir().join("light-providers-no-existe/providers.json");
-        let err = load_providers(&path).unwrap_err();
-        assert!(err.contains("No hay proveedores configurados"));
-        assert!(err.contains("\"openrouter\""));
+        assert!(load_providers(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn save_provider_keeps_the_other_providers_and_never_stores_a_key() {
+        let path = temp_file("save", EXAMPLE);
+        let config = ProviderConfig {
+            name: "nuevo".to_string(),
+            base_url: "https://ejemplo.test/v1".to_string(),
+            api_key_env: Some("NUEVO_API_KEY".to_string()),
+            model: "modelo-x".to_string(),
+        };
+        save_provider(&path, &config).unwrap();
+        let names: Vec<String> = load_providers(&path)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["nuevo", "ollama", "openrouter"]);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("NUEVO_API_KEY"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

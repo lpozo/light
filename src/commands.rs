@@ -6,6 +6,7 @@ pub enum Command {
     Compact,
     Help,
     Model(String),
+    Provider,
     Unknown(String),
 }
 
@@ -26,6 +27,7 @@ pub fn parse(input: &str) -> Option<Command> {
         "/new" => Command::New,
         "/compact" => Command::Compact,
         "/help" => Command::Help,
+        "/provider" => Command::Provider,
         other => Command::Unknown(other.to_string()),
     })
 }
@@ -42,6 +44,7 @@ mod tests {
         assert_eq!(parse("/new"), Some(Command::New));
         assert_eq!(parse("/compact"), Some(Command::Compact));
         assert_eq!(parse("/help"), Some(Command::Help));
+        assert_eq!(parse("/provider"), Some(Command::Provider));
     }
 
     #[test]
