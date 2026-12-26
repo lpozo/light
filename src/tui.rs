@@ -515,17 +515,17 @@ impl App {
             layout_composer(&self.composer, self.cursor, composer_width);
         let composer_height = rows.len().clamp(1, MAX_COMPOSER_ROWS) as u16 + 2;
 
-        let [transcript, status, composer, hints] = Layout::vertical([
+        let [transcript, composer, status, hints] = Layout::vertical([
             Constraint::Min(3),
-            Constraint::Length(1),
             Constraint::Length(composer_height),
+            Constraint::Length(1),
             Constraint::Length(1),
         ])
         .areas(area);
 
         self.render_transcript(frame, transcript);
-        self.render_status(frame, status);
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
+        self.render_status(frame, status);
         frame.render_widget(
             Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir")
                 .style(Style::new().dim()),
