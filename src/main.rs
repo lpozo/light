@@ -87,9 +87,11 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             break;
         }
 
+        print!("\nAsistente: ");
+        io::stdout().flush()?;
         match agent.turn(line, &mut ui) {
-            Ok(text) => println!("\nAsistente: {text}\n[{}]\n", agent.budget()),
-            Err(err) => eprintln!("Error: {err}"),
+            Ok(_) => println!("\n[{}]\n", agent.budget()),
+            Err(err) => eprintln!("\nError: {err}"),
         }
     }
     Ok(())
