@@ -1,0 +1,719 @@
+use crate::agent::Agent;
+use crate::budget::Budget;
+use crate::ui::{ChannelUi, UiMsg};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+use std::io;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Duration;
+
+const PREVIEW_LINES: usize = 5;
+const MAX_COMPOSER_ROWS: usize = 6;
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const HELP: &str = "Atajos:
+  Enter enviar · Alt+Enter o Ctrl+J nueva línea
+  ↑/↓ historial (con una sola línea) · PgUp/PgDn desplazar
+  Ctrl+O expandir o contraer salidas · Ctrl+L limpiar pantalla
+  Ctrl+C salir
+Comandos:
+  /clear  borra la conversación y el contexto del modelo
+  /help   muestra esta ayuda
+  /exit   sale";
+
+pub struct Info {
+    pub model: String,
+    pub session_dir: String,
+    pub mcp_servers: usize,
+    pub mcp_tools: usize,
+    pub warnings: Vec<String>,
+}
+
+enum Request {
+    Turn(String),
+    Clear,
+}
+
+enum Kind {
+    User,
+    Assistant,
+    Tool { output: Option<String> },
+    Info,
+    Error,
+}
+
+struct Entry {
+    kind: Kind,
+    text: String,
+}
+
+struct Approval {
+    label: String,
+    reply: Sender<bool>,
+}
+
+pub struct App {
+    entries: Vec<Entry>,
+    composer: Vec<char>,
+    cursor: usize,
+    history: Vec<String>,
+    history_pos: Option<usize>,
+    busy: bool,
+    tick: usize,
+    scroll: usize,
+    expand: bool,
+    approval: Option<Approval>,
+    budget: Budget,
+    info: Info,
+    requests: Sender<Request>,
+    events: Receiver<UiMsg>,
+    should_quit: bool,
+}
+
+pub fn run(agent: Agent, info: Info) -> io::Result<()> {
+    let (requests_tx, requests_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+    let budget = agent.budget();
+    spawn_worker(agent, requests_rx, events_tx);
+
+    let mut app = App::new(info, requests_tx, events_rx);
+    app.budget = budget;
+    let mut terminal = ratatui::init();
+    let result = app.run(&mut terminal);
+    ratatui::restore();
+    result
+}
+
+fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<UiMsg>) {
+    thread::spawn(move || {
+        for request in requests {
+            match request {
+                Request::Clear => agent.clear(),
+                Request::Turn(input) => {
+                    let mut ui = ChannelUi(events.clone());
+                    let result = agent.turn(&input, &mut ui).map_err(|err| err.to_string());
+                    let done = UiMsg::Done {
+                        result,
+                        budget: agent.budget(),
+                    };
+                    if events.send(done).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+impl App {
+    fn new(info: Info, requests: Sender<Request>, events: Receiver<UiMsg>) -> Self {
+        let mut app = Self {
+            entries: Vec::new(),
+            composer: Vec::new(),
+            cursor: 0,
+            history: Vec::new(),
+            history_pos: None,
+            busy: false,
+            tick: 0,
+            scroll: 0,
+            expand: false,
+            approval: None,
+            budget: Budget {
+                limit_tokens: 200_000,
+                ..Budget::default()
+            },
+            info,
+            requests,
+            events,
+            should_quit: false,
+        };
+        let welcome = format!(
+            "modelo {} · sesión {} · /help para ayuda",
+            app.info.model, app.info.session_dir
+        );
+        app.push(Kind::Info, welcome);
+        let warnings = app.info.warnings.clone();
+        for warning in warnings {
+            app.push(Kind::Error, format!("MCP: no se pudo conectar a {warning}"));
+        }
+        app
+    }
+
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+        while !self.should_quit {
+            self.drain_events();
+            self.tick = self.tick.wrapping_add(1);
+            terminal.draw(|frame| self.render(frame))?;
+            if event::poll(Duration::from_millis(100))?
+                && let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                self.on_key(key);
+            }
+        }
+        Ok(())
+    }
+
+    fn drain_events(&mut self) {
+        while let Ok(msg) = self.events.try_recv() {
+            match msg {
+                UiMsg::ToolCall(label) => self.push(Kind::Tool { output: None }, label),
+                UiMsg::ToolOutput(output) => {
+                    if let Some(Entry {
+                        kind: Kind::Tool { output: slot },
+                        ..
+                    }) = self.entries.last_mut()
+                    {
+                        *slot = Some(output);
+                    }
+                }
+                UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
+                UiMsg::Done { result, budget } => {
+                    self.busy = false;
+                    self.budget = budget;
+                    match result {
+                        Ok(text) => self.push(Kind::Assistant, text),
+                        Err(err) => self.push(Kind::Error, err),
+                    }
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, kind: Kind, text: impl Into<String>) {
+        self.entries.push(Entry {
+            kind,
+            text: text.into(),
+        });
+    }
+
+    fn on_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.should_quit = true;
+            return;
+        }
+        if self.approval.is_some() {
+            self.on_approval_key(key);
+            return;
+        }
+        match key.code {
+            KeyCode::Enter
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
+            {
+                self.insert('\n')
+            }
+            KeyCode::Enter => self.submit(),
+            KeyCode::Char('j') if ctrl => self.insert('\n'),
+            KeyCode::Char('o') if ctrl => self.expand = !self.expand,
+            KeyCode::Char('l') if ctrl => self.entries.clear(),
+            KeyCode::Char(c) if !ctrl => self.insert(c),
+            KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete(),
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => self.cursor = (self.cursor + 1).min(self.composer.len()),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = self.composer.len(),
+            KeyCode::Up => self.history_prev(),
+            KeyCode::Down => self.history_next(),
+            KeyCode::PageUp => self.scroll += 10,
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+            _ => {}
+        }
+    }
+
+    fn on_approval_key(&mut self, key: KeyEvent) {
+        let answer = match key.code {
+            KeyCode::Char('y' | 's') => true,
+            KeyCode::Char('n') | KeyCode::Esc => false,
+            _ => return,
+        };
+        if let Some(approval) = self.approval.take() {
+            let _ = approval.reply.send(answer);
+        }
+    }
+
+    fn submit(&mut self) {
+        if self.busy {
+            return;
+        }
+        let text = self.composer.iter().collect::<String>().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.set_composer("");
+        self.history_pos = None;
+        if text.starts_with('/') {
+            self.command(&text);
+            return;
+        }
+        self.history.push(text.clone());
+        self.push(Kind::User, text.clone());
+        self.scroll = 0;
+        self.busy = true;
+        let _ = self.requests.send(Request::Turn(text));
+    }
+
+    fn command(&mut self, text: &str) {
+        match text {
+            "/exit" | "/quit" => self.should_quit = true,
+            "/clear" => {
+                self.entries.clear();
+                let _ = self.requests.send(Request::Clear);
+                self.push(Kind::Info, "Conversación borrada.");
+            }
+            "/help" => self.push(Kind::Info, HELP),
+            other => self.push(
+                Kind::Error,
+                format!("Comando desconocido: {other}. Prueba /help."),
+            ),
+        }
+    }
+
+    fn set_composer(&mut self, text: &str) {
+        self.composer = text.chars().collect();
+        self.cursor = self.composer.len();
+    }
+
+    fn insert(&mut self, c: char) {
+        self.composer.insert(self.cursor, c);
+        self.cursor += 1;
+        self.history_pos = None;
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.composer.remove(self.cursor);
+            self.history_pos = None;
+        }
+    }
+
+    fn delete(&mut self) {
+        if self.cursor < self.composer.len() {
+            self.composer.remove(self.cursor);
+            self.history_pos = None;
+        }
+    }
+
+    fn is_single_line(&self) -> bool {
+        !self.composer.contains(&'\n')
+    }
+
+    fn history_prev(&mut self) {
+        if self.history.is_empty() || !self.is_single_line() {
+            return;
+        }
+        let pos = match self.history_pos {
+            None => self.history.len() - 1,
+            Some(0) => 0,
+            Some(pos) => pos - 1,
+        };
+        self.history_pos = Some(pos);
+        let text = self.history[pos].clone();
+        self.set_composer(&text);
+    }
+
+    fn history_next(&mut self) {
+        if !self.is_single_line() {
+            return;
+        }
+        match self.history_pos {
+            None => {}
+            Some(pos) if pos + 1 < self.history.len() => {
+                self.history_pos = Some(pos + 1);
+                let text = self.history[pos + 1].clone();
+                self.set_composer(&text);
+            }
+            Some(_) => {
+                self.history_pos = None;
+                self.set_composer("");
+            }
+        }
+    }
+
+    fn render(&self, frame: &mut Frame) {
+        let area = frame.area();
+        let composer_width = (area.width as usize).saturating_sub(2);
+        let (rows, cursor_row, cursor_col) =
+            layout_composer(&self.composer, self.cursor, composer_width);
+        let composer_height = rows.len().clamp(1, MAX_COMPOSER_ROWS) as u16 + 2;
+
+        let [transcript, status, composer, hints] = Layout::vertical([
+            Constraint::Min(3),
+            Constraint::Length(1),
+            Constraint::Length(composer_height),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+
+        self.render_transcript(frame, transcript);
+        self.render_status(frame, status);
+        self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
+        frame.render_widget(
+            Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Ctrl+O herramientas · /help · Ctrl+C salir")
+                .style(Style::new().dim()),
+            hints,
+        );
+        if let Some(approval) = &self.approval {
+            render_approval(frame, area, &approval.label);
+        }
+    }
+
+    fn render_transcript(&self, frame: &mut Frame, area: Rect) {
+        let width = area.width as usize;
+        let lines = self.transcript_lines(width);
+        let visible = area.height as usize;
+        let max_scroll = lines.len().saturating_sub(visible);
+        let end = lines.len() - self.scroll.min(max_scroll);
+        let start = end.saturating_sub(visible);
+        frame.render_widget(Paragraph::new(lines[start..end].to_vec()), area);
+    }
+
+    fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        for entry in &self.entries {
+            match &entry.kind {
+                Kind::User => push_text(
+                    &mut lines,
+                    "Tú: ",
+                    &entry.text,
+                    width,
+                    Style::new().cyan().bold(),
+                ),
+                Kind::Assistant => push_text(
+                    &mut lines,
+                    "Asistente: ",
+                    &entry.text,
+                    width,
+                    Style::new().green().bold(),
+                ),
+                Kind::Error => push_text(
+                    &mut lines,
+                    "Error: ",
+                    &entry.text,
+                    width,
+                    Style::new().red(),
+                ),
+                Kind::Info => push_text(&mut lines, "· ", &entry.text, width, Style::new().dim()),
+                Kind::Tool { output } => {
+                    push_text(
+                        &mut lines,
+                        "▸ ",
+                        &entry.text,
+                        width,
+                        Style::new().yellow().bold(),
+                    );
+                    if let Some(output) = output {
+                        let rows: Vec<&str> = output.lines().collect();
+                        let shown = if self.expand {
+                            rows.len()
+                        } else {
+                            rows.len().min(PREVIEW_LINES)
+                        };
+                        for row in &rows[..shown] {
+                            push_text(&mut lines, "  ", row, width, Style::new().dim());
+                        }
+                        if shown < rows.len() {
+                            push_text(
+                                &mut lines,
+                                "  ",
+                                &format!("… +{} líneas (Ctrl+O expande)", rows.len() - shown),
+                                width,
+                                Style::new().dim().italic(),
+                            );
+                        }
+                    }
+                }
+            }
+            lines.push(Line::default());
+        }
+        lines
+    }
+
+    fn render_status(&self, frame: &mut Frame, area: Rect) {
+        let indicator = if self.busy {
+            SPINNER[self.tick % SPINNER.len()]
+        } else {
+            "●"
+        };
+        let percent = self.budget.percent();
+        let filled = ((percent / 100.0) * 10.0).round().clamp(0.0, 10.0) as usize;
+        let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
+        let text = format!(
+            " {indicator} light · {} · {}s · ${:.4} · ctx {bar} {percent:.1}% · MCP {}/{}",
+            self.info.model,
+            self.budget.elapsed_secs,
+            self.budget.spend,
+            self.info.mcp_servers,
+            self.info.mcp_tools,
+        );
+        frame.render_widget(
+            Paragraph::new(text).style(Style::new().bg(Color::DarkGray).white()),
+            area,
+        );
+    }
+
+    fn render_composer(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        rows: &[String],
+        cursor_row: usize,
+        cursor_col: usize,
+    ) {
+        let title = if self.busy {
+            " esperando respuesta… "
+        } else {
+            " mensaje "
+        };
+        let visible_rows = area.height.saturating_sub(2) as usize;
+        let offset = (cursor_row + 1).saturating_sub(visible_rows);
+        let block = Block::bordered().title(title);
+        frame.render_widget(
+            Paragraph::new(rows.join("\n"))
+                .block(block)
+                .scroll((offset as u16, 0)),
+            area,
+        );
+        let x = area.x + 1 + cursor_col as u16;
+        let y = area.y + 1 + (cursor_row - offset) as u16;
+        frame.set_cursor_position(Position::new(x, y));
+    }
+
+    #[cfg(test)]
+    fn composer_text(&self) -> String {
+        self.composer.iter().collect()
+    }
+}
+
+fn render_approval(frame: &mut Frame, area: Rect, label: &str) {
+    let popup = centered(area, 70, 9);
+    frame.render_widget(Clear, popup);
+    let text = vec![
+        Line::from("El asistente quiere ejecutar:"),
+        Line::from(Span::styled(label.to_string(), Style::new().bold())),
+        Line::default(),
+        Line::from("[y] sí    [n] no / Esc"),
+    ];
+    frame.render_widget(
+        Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().title(" Aprobación ").yellow()),
+        popup,
+    );
+}
+
+fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+fn push_text(lines: &mut Vec<Line<'static>>, prefix: &str, text: &str, width: usize, style: Style) {
+    let indent = " ".repeat(prefix.chars().count());
+    let body_width = width.saturating_sub(indent.chars().count()).max(10);
+    for (index, row) in wrap(text, body_width).into_iter().enumerate() {
+        let lead = if index == 0 {
+            prefix.to_string()
+        } else {
+            indent.clone()
+        };
+        lines.push(Line::from(vec![Span::styled(lead, style), Span::raw(row)]));
+    }
+}
+
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let chars: Vec<char> = line.chars().collect();
+        if chars.is_empty() {
+            rows.push(String::new());
+        }
+        for chunk in chars.chunks(width) {
+            rows.push(chunk.iter().collect());
+        }
+    }
+    if rows.is_empty() {
+        rows.push(String::new());
+    }
+    rows
+}
+
+fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, usize, usize) {
+    let width = width.max(1);
+    let mut rows = vec![String::new()];
+    let mut col = 0;
+    let mut position = (0, 0);
+    for (index, &c) in text.iter().enumerate() {
+        if c == '\n' {
+            if index == cursor {
+                position = (rows.len() - 1, col);
+            }
+            rows.push(String::new());
+            col = 0;
+            continue;
+        }
+        if col == width {
+            rows.push(String::new());
+            col = 0;
+        }
+        if index == cursor {
+            position = (rows.len() - 1, col);
+        }
+        rows.last_mut().expect("at least one row").push(c);
+        col += 1;
+    }
+    if cursor == text.len() {
+        if col == width {
+            rows.push(String::new());
+            col = 0;
+        }
+        position = (rows.len() - 1, col);
+    }
+    (rows, position.0, position.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn app() -> (App, Receiver<Request>, Sender<UiMsg>) {
+        let (requests_tx, requests_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let info = Info {
+            model: "test".to_string(),
+            session_dir: "/tmp/test".to_string(),
+            mcp_servers: 0,
+            mcp_tools: 0,
+            warnings: Vec::new(),
+        };
+        (
+            App::new(info, requests_tx, events_rx),
+            requests_rx,
+            events_tx,
+        )
+    }
+
+    fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+        app.on_key(KeyEvent::new(code, modifiers));
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            press(app, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+
+    #[test]
+    fn enter_sends_the_message_and_ctrl_j_adds_a_newline() {
+        let (mut app, requests, _events) = app();
+        type_text(&mut app, "hola");
+        press(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
+        type_text(&mut app, "mundo");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        match requests.try_recv() {
+            Ok(Request::Turn(text)) => assert_eq!(text, "hola\nmundo"),
+            _ => panic!("expected a turn request"),
+        }
+        assert!(app.busy);
+        assert_eq!(app.composer_text(), "");
+    }
+
+    #[test]
+    fn slash_commands_do_not_reach_the_agent() {
+        let (mut app, requests, _events) = app();
+        type_text(&mut app, "/exit");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.should_quit);
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn history_recalls_previous_messages() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "uno");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        app.busy = false;
+        type_text(&mut app, "dos");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        app.busy = false;
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "dos");
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "uno");
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "dos");
+    }
+
+    #[test]
+    fn approval_answers_with_y_or_n() {
+        let (mut app, _requests, events) = app();
+        let (reply, answer) = mpsc::channel();
+        events
+            .send(UiMsg::Approval {
+                label: "rm -rf x".to_string(),
+                reply,
+            })
+            .unwrap();
+        app.drain_events();
+        assert!(app.approval.is_some());
+        press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(answer.try_recv(), Ok(false));
+        assert!(app.approval.is_none());
+    }
+
+    #[test]
+    fn tool_output_collapses_until_expanded() {
+        let (mut app, _requests, events) = app();
+        events
+            .send(UiMsg::ToolCall("$ seq 20".to_string()))
+            .unwrap();
+        let output: String = (1..=20).map(|n| format!("{n}\n")).collect();
+        events.send(UiMsg::ToolOutput(output)).unwrap();
+        app.drain_events();
+        let collapsed = app.transcript_lines(80).len();
+        press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        let expanded = app.transcript_lines(80).len();
+        assert!(expanded > collapsed);
+    }
+
+    #[test]
+    fn composer_layout_tracks_the_cursor_across_wrapped_rows() {
+        let text: Vec<char> = "abcdef".chars().collect();
+        let (rows, row, col) = layout_composer(&text, 4, 3);
+        assert_eq!(rows, ["abc", "def"]);
+        assert_eq!((row, col), (1, 1));
+    }
+
+    #[test]
+    fn renders_status_bar_and_hints() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "hola");
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("light · test"));
+        assert!(screen.contains("Enter enviar"));
+        assert!(screen.contains("hola"));
+    }
+}

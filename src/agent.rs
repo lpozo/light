@@ -1,11 +1,12 @@
+use crate::budget::Budget;
 use crate::client::Client;
 use crate::context::Context;
 use crate::mcp::Mcp;
 use crate::session::Session;
 use crate::tools::{bash_tool, run_bash};
+use crate::ui::Ui;
 use serde_json::{Value, json};
 use std::error::Error;
-use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 const SYSTEM_PROMPT: &str = "You are a personal assistant running in the user's terminal. \
@@ -66,22 +67,24 @@ impl Agent {
         }
     }
 
-    pub fn budget(&self) -> String {
-        let used = self.context.tokens() + SYSTEM_PROMPT.len() / 4;
-        let percent = used as f64 * 100.0 / self.context_limit as f64;
-        format!(
-            "elapsed {}s · spend ${:.4} · context {used}/{} tokens ({percent:.1}%)",
-            self.started.elapsed().as_secs(),
-            self.spend,
-            self.context_limit
-        )
+    pub fn budget(&self) -> Budget {
+        Budget {
+            elapsed_secs: self.started.elapsed().as_secs(),
+            spend: self.spend,
+            used_tokens: self.context.tokens() + SYSTEM_PROMPT.len() / 4,
+            limit_tokens: self.context_limit,
+        }
     }
 
-    pub fn turn(&mut self, input: &str) -> Result<String, Box<dyn Error>> {
+    pub fn clear(&mut self) {
+        self.context = Context::default();
+    }
+
+    pub fn turn(&mut self, input: &str, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
         let id = self
             .context
             .add(vec![json!({ "role": "user", "content": input })]);
-        match self.run_turn() {
+        match self.run_turn(ui) {
             Ok(text) => Ok(text),
             Err(err) => {
                 self.context.remove_from(id);
@@ -90,7 +93,7 @@ impl Agent {
         }
     }
 
-    fn run_turn(&mut self) -> Result<String, Box<dyn Error>> {
+    fn run_turn(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
         for _ in 0..MAX_STEPS {
             self.apply_queued_ops();
             let message = self.complete()?;
@@ -106,7 +109,7 @@ impl Agent {
 
             let mut group = vec![message];
             for call in &calls {
-                let result = self.execute(call);
+                let result = self.execute(call, ui);
                 group.push(json!({
                     "role": "tool",
                     "tool_call_id": call["id"],
@@ -125,7 +128,7 @@ impl Agent {
     }
 
     fn complete(&mut self) -> Result<Value, Box<dyn Error>> {
-        let budget = self.budget();
+        let budget = self.budget().to_string();
         let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
         messages.extend(self.context.messages());
         if let Some(last) = messages.last_mut() {
@@ -142,40 +145,43 @@ impl Agent {
         Ok(reply.message)
     }
 
-    fn execute(&mut self, call: &Value) -> String {
+    fn execute(&mut self, call: &Value, ui: &mut dyn Ui) -> String {
         let name = call["function"]["name"].as_str().unwrap_or_default();
         let arguments: Value =
             serde_json::from_str(call["function"]["arguments"].as_str().unwrap_or("{}"))
                 .unwrap_or(Value::Null);
-        if name == "bash" {
-            return self.run_command(&arguments);
-        }
-        if self.mcp.has(name) {
-            return self.run_mcp(name, arguments);
-        }
-        format!("Error: herramienta desconocida {name}")
+        let output = if name == "bash" {
+            self.run_command(&arguments, ui)
+        } else if self.mcp.has(name) {
+            self.run_mcp(name, arguments, ui)
+        } else {
+            format!("Error: herramienta desconocida {name}")
+        };
+        ui.tool_output(&output);
+        output
     }
 
-    fn run_command(&self, args: &Value) -> String {
+    fn run_command(&self, args: &Value, ui: &mut dyn Ui) -> String {
         let Some(command) = args["command"].as_str() else {
             return "Error: falta el argumento command".to_string();
         };
 
-        println!("  $ {command}");
-        if !self.auto_yes && !is_context_command(command) && !confirm() {
+        ui.tool_call(&format!("$ {command}"));
+        if !self.auto_yes && !is_context_command(command) && !ui.approve(command) {
             return "El usuario rechazó este comando.".to_string();
         }
         run_bash(command, &self.session.env(), COMMAND_TIMEOUT)
     }
 
-    fn run_mcp(&mut self, name: &str, arguments: Value) -> String {
+    fn run_mcp(&mut self, name: &str, arguments: Value, ui: &mut dyn Ui) -> String {
         let arguments = if arguments.is_null() {
             json!({})
         } else {
             arguments
         };
-        println!("  mcp: {name} {arguments}");
-        if !self.auto_yes && !confirm() {
+        let label = format!("mcp: {name} {arguments}");
+        ui.tool_call(&label);
+        if !self.auto_yes && !ui.approve(&label) {
             return "El usuario rechazó este comando.".to_string();
         }
         self.mcp.call(name, arguments)
@@ -186,29 +192,30 @@ fn is_context_command(command: &str) -> bool {
     command.split_whitespace().next() == Some("ctx")
 }
 
-fn confirm() -> bool {
-    print!("  ¿ejecutar? [s/N] ");
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer).is_ok()
-        && matches!(
-            answer.trim().to_lowercase().as_str(),
-            "s" | "si" | "sí" | "y" | "yes"
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn budget_reports_spend_and_context_usage() {
+    fn budget_reports_spend_and_context_limit() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default());
         agent.spend = 0.0123;
         let budget = agent.budget();
-        assert!(budget.contains("spend $0.0123"), "{budget}");
-        assert!(budget.contains("/1000 tokens"), "{budget}");
+        assert_eq!(budget.limit_tokens, 1000);
+        assert!(budget.to_string().contains("spend $0.0123"));
+    }
+
+    #[test]
+    fn clear_drops_the_conversation() {
+        let client = Client::from_env().unwrap();
+        let session = Session::create().unwrap();
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default());
+        agent
+            .context
+            .add(vec![json!({ "role": "user", "content": "hola" })]);
+        agent.clear();
+        assert_eq!(agent.context.tokens(), 0);
     }
 }

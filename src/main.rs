@@ -1,10 +1,13 @@
 mod agent;
+mod budget;
 mod client;
 mod context;
 mod ctx;
 mod mcp;
 mod session;
 mod tools;
+mod tui;
+mod ui;
 
 use agent::Agent;
 use session::Session;
@@ -12,6 +15,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::io::{self, Write};
+use ui::PlainUi;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -20,6 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let auto_yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
+    let plain = args.iter().any(|arg| arg == "--plain");
     let client = client::Client::from_env()?;
     let session = Session::create()?;
     let config = mcp::load_config().unwrap_or_else(|err| {
@@ -27,28 +32,44 @@ fn main() -> Result<(), Box<dyn Error>> {
         BTreeMap::new()
     });
     let (mcp, warnings) = mcp::Mcp::connect(&config);
-    for warning in &warnings {
-        eprintln!("mcp: no se pudo conectar a {warning}");
-    }
-    println!(
-        "light · modelo: {} · sesión: {}",
-        client.model,
-        session.dir().display()
-    );
-    if mcp.server_count() > 0 {
-        println!(
-            "mcp: {} servidor(es), {} herramienta(s)",
-            mcp.server_count(),
-            mcp.tool_count()
-        );
-    }
-    println!("/exit para salir\n");
     let context_limit = env::var("LIGHT_CTX_LIMIT")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(200_000);
-    let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp);
+    let info = tui::Info {
+        model: client.model.clone(),
+        session_dir: session.dir().display().to_string(),
+        mcp_servers: mcp.server_count(),
+        mcp_tools: mcp.tool_count(),
+        warnings,
+    };
+    let agent = Agent::new(client, session, auto_yes, context_limit, mcp);
 
+    if plain {
+        run_plain(agent, info)?;
+    } else {
+        tui::run(agent, info)?;
+    }
+    Ok(())
+}
+
+fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
+    println!(
+        "light · modelo: {} · sesión: {}",
+        info.model, info.session_dir
+    );
+    for warning in &info.warnings {
+        eprintln!("mcp: no se pudo conectar a {warning}");
+    }
+    if info.mcp_servers > 0 {
+        println!(
+            "mcp: {} servidor(es), {} herramienta(s)",
+            info.mcp_servers, info.mcp_tools
+        );
+    }
+    println!("/exit para salir\n");
+
+    let mut ui = PlainUi;
     loop {
         print!("Tú: ");
         io::stdout().flush()?;
@@ -66,7 +87,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             break;
         }
 
-        match agent.turn(line) {
+        match agent.turn(line, &mut ui) {
             Ok(text) => println!("\nAsistente: {text}\n[{}]\n", agent.budget()),
             Err(err) => eprintln!("Error: {err}"),
         }
