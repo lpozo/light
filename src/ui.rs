@@ -42,6 +42,8 @@ pub enum UiMsg {
     Approval { label: String, reply: Sender<bool> },
     Done { outcome: Outcome, budget: Budget },
     Reset { budget: Budget, session_dir: String },
+    Info(String),
+    Model(String),
 }
 
 pub enum Outcome {

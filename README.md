@@ -30,9 +30,9 @@ Sin `OPENROUTER_API_KEY` usa Ollama en `http://localhost:11434/v1`.
 
 | Variable | Por defecto | Descripción |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | — | Si está definida, usa OpenRouter. |
+| `OPENROUTER_API_KEY` | — | Si está definida, OpenRouter es el proveedor activo al arrancar. Ollama siempre está disponible. |
 | `LIGHT_MODEL` | `~anthropic/claude-haiku-latest` (OpenRouter) o `qwen3.5:latest` (Ollama) | Modelo a usar. |
-| `LIGHT_BASE_URL` | según proveedor | URL base de la API compatible con OpenAI. |
+| `LIGHT_BASE_URL` | según proveedor | URL base del proveedor activo al arrancar, compatible con OpenAI. |
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |
@@ -62,6 +62,9 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 
 Comandos:
 
+- `/model`: lista los modelos de cada proveedor configurado (OpenRouter si hay clave, y Ollama), marca el activo y el modelo en uso.
+- `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
+- `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez. Los modelos de embeddings no se listan.
 - `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. Las sesiones anteriores se conservan en disco.
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.

@@ -6,6 +6,7 @@ mod context;
 mod ctx;
 mod markdown;
 mod mcp;
+mod models;
 mod session;
 mod skills;
 mod tools;
@@ -137,8 +138,12 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 }
                 Some(Command::Help) => {
                     println!(
-                        "Comandos: /new, /compact, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                        "Comandos: /new, /compact, /model, /clear, /skills, /skill <nombre>, /help, /exit\n"
                     );
+                    continue;
+                }
+                Some(Command::Model(args)) => {
+                    println!("{}\n", agent.model_command(&args));
                     continue;
                 }
                 Some(Command::Unknown(other)) => {
