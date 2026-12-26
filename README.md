@@ -46,11 +46,12 @@ Atajos:
 | `Alt+Enter` o `Ctrl+J` | Nueva línea en el mensaje |
 | `↑` / `↓` | Historial de mensajes (si el mensaje tiene una sola línea) |
 | `PgUp` / `PgDn` | Desplazar la transcripción |
+| `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
 | `Ctrl+O` | Expandir o contraer las salidas de herramientas |
 | `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
 | `Ctrl+C` | Salir |
 
-Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final.
+Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final, y se renderizan como Markdown: encabezados, negritas, cursivas, listas, citas, tablas, enlaces y bloques de código.
 
 Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
 
@@ -130,4 +131,5 @@ cargo fmt
 - No hay sandbox: los comandos se ejecutan con los permisos del usuario. Usa la confirmación.
 - El historial no persiste entre ejecuciones.
 - El cálculo de tokens es una aproximación.
-- No se puede cancelar un turno en curso: `Esc` no interrumpe al modelo.
+- Cancelar (`Esc`) corta el stream, mata el comando de `bash` en marcha y evita los siguientes pasos. No puede interrumpir una llamada MCP ya enviada: esa termina y luego se detiene el turno. El mensaje y los pasos completados se conservan, y el modelo recibe una nota de que el turno se canceló.
+- Mientras el modelo piensa antes de su primer token, la cancelación se aplica en cuanto llega el siguiente fragmento.
