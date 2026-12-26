@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::budget::Budget;
-use crate::ui::{ChannelUi, UiMsg};
+use crate::markdown;
+use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -8,6 +9,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -18,8 +21,8 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 const HELP: &str = "Atajos:
   Enter enviar · Alt+Enter o Ctrl+J nueva línea
   ↑/↓ historial (con una sola línea) · PgUp/PgDn desplazar
-  Ctrl+O expandir o contraer salidas · Ctrl+L limpiar pantalla
-  Ctrl+C salir
+  Esc cancela el turno en curso · Ctrl+O expandir o contraer salidas
+  Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
   /clear  borra la conversación y el contexto del modelo
   /help   muestra esta ayuda
@@ -64,6 +67,8 @@ pub struct App {
     history: Vec<String>,
     history_pos: Option<usize>,
     busy: bool,
+    cancelling: bool,
+    cancel: Arc<AtomicBool>,
     tick: usize,
     scroll: usize,
     expand: bool,
@@ -79,9 +84,10 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let (requests_tx, requests_rx) = mpsc::channel();
     let (events_tx, events_rx) = mpsc::channel();
     let budget = agent.budget();
+    let cancel = agent.cancel_flag();
     spawn_worker(agent, requests_rx, events_tx);
 
-    let mut app = App::new(info, requests_tx, events_rx);
+    let mut app = App::new(info, requests_tx, events_rx, cancel);
     app.budget = budget;
     let mut terminal = ratatui::init();
     let result = app.run(&mut terminal);
@@ -96,9 +102,13 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
                 Request::Clear => agent.clear(),
                 Request::Turn(input) => {
                     let mut ui = ChannelUi(events.clone());
-                    let result = agent.turn(&input, &mut ui).map_err(|err| err.to_string());
+                    let outcome = match agent.turn(&input, &mut ui) {
+                        Ok(text) => Outcome::Text(text),
+                        Err(err) if err.is::<crate::agent::Cancelled>() => Outcome::Cancelled,
+                        Err(err) => Outcome::Failed(err.to_string()),
+                    };
                     let done = UiMsg::Done {
-                        result,
+                        outcome,
                         budget: agent.budget(),
                     };
                     if events.send(done).is_err() {
@@ -111,7 +121,12 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
 }
 
 impl App {
-    fn new(info: Info, requests: Sender<Request>, events: Receiver<UiMsg>) -> Self {
+    fn new(
+        info: Info,
+        requests: Sender<Request>,
+        events: Receiver<UiMsg>,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
         let mut app = Self {
             entries: Vec::new(),
             composer: Vec::new(),
@@ -119,6 +134,8 @@ impl App {
             history: Vec::new(),
             history_pos: None,
             busy: false,
+            cancelling: false,
+            cancel,
             tick: 0,
             scroll: 0,
             expand: false,
@@ -183,11 +200,12 @@ impl App {
                     }
                 }
                 UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
-                UiMsg::Done { result, budget } => {
+                UiMsg::Done { outcome, budget } => {
                     self.busy = false;
+                    self.cancelling = false;
                     self.budget = budget;
-                    match result {
-                        Ok(text) => match self.entries.last_mut() {
+                    match outcome {
+                        Outcome::Text(text) => match self.entries.last_mut() {
                             Some(Entry {
                                 kind: Kind::Streaming,
                                 text: streamed,
@@ -197,7 +215,11 @@ impl App {
                             }
                             _ => self.push(Kind::Assistant, text),
                         },
-                        Err(err) => {
+                        Outcome::Cancelled => {
+                            self.finish_streaming();
+                            self.push(Kind::Info, "Turno cancelado.");
+                        }
+                        Outcome::Failed(err) => {
                             self.finish_streaming();
                             self.push(Kind::Error, err);
                         }
@@ -241,6 +263,7 @@ impl App {
                 self.insert('\n')
             }
             KeyCode::Enter => self.submit(),
+            KeyCode::Esc => self.cancel_turn(),
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
             KeyCode::Char('l') if ctrl => self.entries.clear(),
@@ -268,6 +291,16 @@ impl App {
         if let Some(approval) = self.approval.take() {
             let _ = approval.reply.send(answer);
         }
+        if key.code == KeyCode::Esc {
+            self.cancel_turn();
+        }
+    }
+
+    fn cancel_turn(&mut self) {
+        if self.busy && !self.cancelling {
+            self.cancelling = true;
+            self.cancel.store(true, Ordering::SeqCst);
+        }
     }
 
     fn submit(&mut self) {
@@ -288,6 +321,7 @@ impl App {
         self.push(Kind::User, text.clone());
         self.scroll = 0;
         self.busy = true;
+        self.cancel.store(false, Ordering::SeqCst);
         let _ = self.requests.send(Request::Turn(text));
     }
 
@@ -388,7 +422,7 @@ impl App {
         self.render_status(frame, status);
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
         frame.render_widget(
-            Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Ctrl+O herramientas · /help · Ctrl+C salir")
+            Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir")
                 .style(Style::new().dim()),
             hints,
         );
@@ -418,20 +452,10 @@ impl App {
                     width,
                     Style::new().cyan().bold(),
                 ),
-                Kind::Assistant => push_text(
-                    &mut lines,
-                    "Asistente: ",
-                    &entry.text,
-                    width,
-                    Style::new().green().bold(),
-                ),
-                Kind::Streaming => push_text(
-                    &mut lines,
-                    "Asistente: ",
-                    &format!("{}▌", entry.text),
-                    width,
-                    Style::new().green().bold(),
-                ),
+                Kind::Assistant => push_assistant(&mut lines, &entry.text, width),
+                Kind::Streaming => {
+                    push_assistant(&mut lines, &format!("{}▌", entry.text), width);
+                }
                 Kind::Error => push_text(
                     &mut lines,
                     "Error: ",
@@ -506,7 +530,9 @@ impl App {
         cursor_row: usize,
         cursor_col: usize,
     ) {
-        let title = if self.busy {
+        let title = if self.cancelling {
+            " cancelando… "
+        } else if self.busy {
             " esperando respuesta… "
         } else {
             " mensaje "
@@ -557,6 +583,14 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
         width,
         height,
     )
+}
+
+fn push_assistant(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
+    lines.push(Line::from(Span::styled(
+        "Asistente",
+        Style::new().green().bold(),
+    )));
+    lines.extend(markdown::render(text, width));
 }
 
 fn push_text(lines: &mut Vec<Line<'static>>, prefix: &str, text: &str, width: usize, style: Style) {
@@ -639,8 +673,9 @@ mod tests {
             mcp_tools: 0,
             warnings: Vec::new(),
         };
+        let cancel = Arc::new(AtomicBool::new(false));
         (
-            App::new(info, requests_tx, events_rx),
+            App::new(info, requests_tx, events_rx, cancel),
             requests_rx,
             events_tx,
         )

@@ -1,8 +1,10 @@
+use crate::agent::Cancelled;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub struct Client {
@@ -45,6 +47,7 @@ impl Client {
         &self,
         messages: &[Value],
         tools: &[Value],
+        cancel: &AtomicBool,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<Reply, Box<dyn Error>> {
         let mut body = json!({
@@ -67,7 +70,7 @@ impl Client {
             let text = response.text()?;
             return Err(format!("HTTP {status}: {text}").into());
         }
-        read_stream(BufReader::new(response), on_text)
+        read_stream(BufReader::new(response), cancel, on_text)
     }
 }
 
@@ -158,10 +161,14 @@ impl Assembler {
 
 fn read_stream(
     reader: impl BufRead,
+    cancel: &AtomicBool,
     on_text: &mut dyn FnMut(&str),
 ) -> Result<Reply, Box<dyn Error>> {
     let mut assembler = Assembler::default();
     for line in reader.lines() {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Box::new(Cancelled));
+        }
         let line = line?;
         let Some(data) = line.strip_prefix("data:") else {
             continue;
@@ -183,11 +190,23 @@ fn read_stream(
 mod tests {
     use super::*;
 
+    static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
     fn parse(sse: &str) -> (Result<Reply, String>, Vec<String>) {
         let mut deltas = Vec::new();
-        let result = read_stream(sse.as_bytes(), &mut |d| deltas.push(d.to_string()))
-            .map_err(|err| err.to_string());
+        let result = read_stream(sse.as_bytes(), &NOT_CANCELLED, &mut |d| {
+            deltas.push(d.to_string())
+        })
+        .map_err(|err| err.to_string());
         (result, deltas)
+    }
+
+    #[test]
+    fn stops_reading_when_cancelled() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\n";
+        let cancel = AtomicBool::new(true);
+        let result = read_stream(sse.as_bytes(), &cancel, &mut |_| {});
+        assert!(result.is_err_and(|err| err.is::<Cancelled>()));
     }
 
     #[test]

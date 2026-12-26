@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,12 @@ pub fn bash_tool() -> Value {
     })
 }
 
-pub fn run_bash(command: &str, env: &[(String, String)], timeout: Duration) -> String {
+pub fn run_bash(
+    command: &str,
+    env: &[(String, String)],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> String {
     let mut child = match Command::new("bash")
         .arg("-c")
         .arg(command)
@@ -44,6 +50,11 @@ pub fn run_bash(command: &str, env: &[(String, String)], timeout: Duration) -> S
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancel.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return "Cancelado por el usuario.".to_string();
+            }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -83,17 +94,30 @@ mod tests {
     use super::*;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
+    static NO_CANCEL: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn stops_a_running_command_when_cancelled() {
+        static CANCEL: AtomicBool = AtomicBool::new(false);
+        let setter = thread::spawn(|| {
+            thread::sleep(Duration::from_millis(200));
+            CANCEL.store(true, Ordering::SeqCst);
+        });
+        let out = run_bash("sleep 10", &[], TIMEOUT, &CANCEL);
+        setter.join().unwrap();
+        assert_eq!(out, "Cancelado por el usuario.");
+    }
 
     #[test]
     fn captures_stdout_and_exit_code() {
-        let out = run_bash("echo hola", &[], TIMEOUT);
+        let out = run_bash("echo hola", &[], TIMEOUT, &NO_CANCEL);
         assert!(out.starts_with("hola"));
         assert!(out.ends_with("[exit 0]"));
     }
 
     #[test]
     fn captures_stderr_and_failure_code() {
-        let out = run_bash("echo fallo >&2; exit 3", &[], TIMEOUT);
+        let out = run_bash("echo fallo >&2; exit 3", &[], TIMEOUT, &NO_CANCEL);
         assert!(out.contains("[stderr]\nfallo"));
         assert!(out.ends_with("[exit 3]"));
     }
@@ -101,19 +125,24 @@ mod tests {
     #[test]
     fn passes_extra_environment_variables() {
         let env = [("LIGHT_TEST_VAR".to_string(), "valor".to_string())];
-        let out = run_bash("echo $LIGHT_TEST_VAR", &env, TIMEOUT);
+        let out = run_bash("echo $LIGHT_TEST_VAR", &env, TIMEOUT, &NO_CANCEL);
         assert!(out.starts_with("valor"));
     }
 
     #[test]
     fn kills_commands_that_exceed_the_timeout() {
-        let out = run_bash("sleep 10", &[], Duration::from_secs(1));
+        let out = run_bash("sleep 10", &[], Duration::from_secs(1), &NO_CANCEL);
         assert_eq!(out, "Timed out after 1s.");
     }
 
     #[test]
     fn truncates_large_output() {
-        let out = run_bash("head -c 20000 /dev/zero | tr '\\0' a", &[], TIMEOUT);
+        let out = run_bash(
+            "head -c 20000 /dev/zero | tr '\\0' a",
+            &[],
+            TIMEOUT,
+            &NO_CANCEL,
+        );
         assert!(out.ends_with("[truncated]\n[exit 0]"));
     }
 }

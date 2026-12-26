@@ -7,6 +7,9 @@ use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
 use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_PROMPT: &str = "You are a personal assistant running in the user's terminal. \
@@ -32,6 +35,17 @@ is done, reply to the user without calling a tool.";
 const MAX_STEPS: usize = 30;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "turno cancelado")
+    }
+}
+
+impl Error for Cancelled {}
+
 pub struct Agent {
     client: Client,
     session: Session,
@@ -42,6 +56,7 @@ pub struct Agent {
     spend: f64,
     mcp: Mcp,
     tools: Vec<Value>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Agent {
@@ -64,7 +79,12 @@ impl Agent {
             spend: 0.0,
             mcp,
             tools,
+            cancel: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
     }
 
     pub fn budget(&self) -> Budget {
@@ -86,6 +106,13 @@ impl Agent {
             .add(vec![json!({ "role": "user", "content": input })]);
         match self.run_turn(ui) {
             Ok(text) => Ok(text),
+            Err(err) if err.is::<Cancelled>() => {
+                self.context.add(vec![json!({
+                    "role": "assistant",
+                    "content": "[turno cancelado por el usuario]"
+                })]);
+                Err(err)
+            }
             Err(err) => {
                 self.context.remove_from(id);
                 Err(err)
@@ -95,6 +122,9 @@ impl Agent {
 
     fn run_turn(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
         for _ in 0..MAX_STEPS {
+            if self.cancel.load(Ordering::SeqCst) {
+                return Err(Box::new(Cancelled));
+            }
             self.apply_queued_ops();
             let message = self.complete(ui)?;
             let calls = message["tool_calls"]
@@ -142,7 +172,9 @@ impl Agent {
 
         let reply = self
             .client
-            .chat(&messages, &self.tools, &mut |delta| ui.text_delta(delta))?;
+            .chat(&messages, &self.tools, &self.cancel, &mut |delta| {
+                ui.text_delta(delta)
+            })?;
         self.spend += reply.cost;
         Ok(reply.message)
     }
@@ -169,10 +201,13 @@ impl Agent {
         };
 
         ui.tool_call(&format!("$ {command}"));
+        if self.cancel.load(Ordering::SeqCst) {
+            return "Cancelado por el usuario.".to_string();
+        }
         if !self.auto_yes && !is_context_command(command) && !ui.approve(command) {
             return "El usuario rechazó este comando.".to_string();
         }
-        run_bash(command, &self.session.env(), COMMAND_TIMEOUT)
+        run_bash(command, &self.session.env(), COMMAND_TIMEOUT, &self.cancel)
     }
 
     fn run_mcp(&mut self, name: &str, arguments: Value, ui: &mut dyn Ui) -> String {
