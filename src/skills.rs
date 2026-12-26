@@ -4,21 +4,13 @@ use std::io;
 use std::path::PathBuf;
 
 const INDEX_DESCRIPTION_CHARS: usize = 160;
+const LIST_DESCRIPTION_CHARS: usize = 60;
 const LOCAL_DIR: &str = ".agents/skills";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Global,
     Local,
-}
-
-impl Origin {
-    fn label(self) -> &'static str {
-        match self {
-            Origin::Global => "global",
-            Origin::Local => "local",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,25 +219,40 @@ pub fn expand(input: &str, skills: &[Skill], scope: Scope) -> Option<Expanded> {
 
 fn list(skills: &[Skill], scope: Scope) -> String {
     if skills.is_empty() {
-        return "No hay skills. Crea <dir>/<nombre>/SKILL.md en ./.agents/skills, ~/.agents/skills o en LIGHT_SKILLS_DIRS."
+        return "No hay skills. Crea <nombre>/SKILL.md en ./.agents/skills, ~/.agents/skills o en LIGHT_SKILLS_DIRS."
             .to_string();
     }
     let mut out = format!(
-        "Skills para el modelo: {} (/skills on [global|local|all] | /skills off).\nSkills disponibles:",
+        "Skills para el modelo: {}.\nCambia con /skills on [global|local|all] o /skills off.",
         scope.label()
     );
-    for skill in skills {
-        let manual = if skill.model_invocable {
-            ""
-        } else {
-            " (solo manual)"
-        };
-        out.push_str(&format!(
-            "\n  {} [{}]{manual}: {}",
-            skill.name,
-            skill.origin.label(),
-            truncate(&skill.description, INDEX_DESCRIPTION_CHARS)
-        ));
+    for (origin, title) in [(Origin::Local, "Locales"), (Origin::Global, "Globales")] {
+        let group: Vec<&Skill> = skills.iter().filter(|s| s.origin == origin).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let labels: Vec<String> = group
+            .iter()
+            .map(|skill| {
+                if skill.model_invocable {
+                    skill.name.clone()
+                } else {
+                    format!("{} (solo /skill)", skill.name)
+                }
+            })
+            .collect();
+        let width = labels
+            .iter()
+            .map(|label| label.chars().count())
+            .max()
+            .unwrap_or(0);
+        out.push_str(&format!("\n\n{title}"));
+        for (skill, label) in group.iter().zip(&labels) {
+            out.push_str(&format!(
+                "\n  {label:<width$}  {}",
+                truncate(&skill.description, LIST_DESCRIPTION_CHARS)
+            ));
+        }
     }
     out
 }
@@ -301,9 +308,9 @@ fn truncate(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }
-    let mut short: String = text.chars().take(limit).collect();
-    short.push('…');
-    short
+    let head: String = text.chars().take(limit.saturating_sub(1)).collect();
+    let cut = head.rfind(' ').filter(|&at| at > 0).unwrap_or(head.len());
+    format!("{}…", head[..cut].trim_end())
 }
 
 #[cfg(test)]
@@ -419,9 +426,13 @@ mod tests {
         match expand("/skills", &skills, Scope::Off) {
             Some(Expanded::List(text)) => {
                 assert!(text.contains("desactivados"));
-                assert!(text.contains("visible [global]: desc de visible"));
-                assert!(text.contains("manual [global] (solo manual)"));
-                assert!(text.contains("propio [local]"));
+                assert!(text.contains("Locales\n  propio"));
+                assert!(text.contains("Globales\n"));
+                assert!(
+                    text.lines()
+                        .any(|l| l.starts_with("  visible") && l.ends_with("desc de visible"))
+                );
+                assert!(text.contains("manual (solo /skill)  desc de manual"));
             }
             _ => panic!("expected a list"),
         }
