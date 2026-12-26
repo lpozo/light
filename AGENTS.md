@@ -52,7 +52,7 @@ cargo fmt
 
 Variables de entorno:
 
-- `OPENROUTER_API_KEY`: usa OpenRouter.
+- `OPENROUTER_API_KEY`: añade OpenRouter a los proveedores de `/model`. El proveedor por defecto es Ollama.
 - `LIGHT_MODEL`: modelo a usar.
 - `LIGHT_BASE_URL`: URL base de la API (por defecto Ollama en `http://localhost:11434/v1`).
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
