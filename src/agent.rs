@@ -1,5 +1,6 @@
 use crate::client::Client;
 use crate::context::Context;
+use crate::mcp::Mcp;
 use crate::session::Session;
 use crate::tools::{bash_tool, run_bash};
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ Each request ends with a [budget] line showing elapsed time, spend and context u
 context is nearly full, summarize or drop old groups; when time or spend is high, wrap up with what \
 you have.
 
+Some extra tools may come from MCP servers; use them when they fit the task.
+
 Ask before anything destructive (deleting, overwriting, sending data, pushing code). When the task \
 is done, reply to the user without calling a tool.";
 
@@ -36,10 +39,20 @@ pub struct Agent {
     context_limit: usize,
     started: Instant,
     spend: f64,
+    mcp: Mcp,
+    tools: Vec<Value>,
 }
 
 impl Agent {
-    pub fn new(client: Client, session: Session, auto_yes: bool, context_limit: usize) -> Self {
+    pub fn new(
+        client: Client,
+        session: Session,
+        auto_yes: bool,
+        context_limit: usize,
+        mcp: Mcp,
+    ) -> Self {
+        let mut tools = vec![bash_tool()];
+        tools.extend(mcp.definitions());
         Self {
             client,
             session,
@@ -48,6 +61,8 @@ impl Agent {
             context_limit,
             started: Instant::now(),
             spend: 0.0,
+            mcp,
+            tools,
         }
     }
 
@@ -122,21 +137,26 @@ impl Agent {
         state["budget"] = json!(budget);
         self.session.write_state(&state)?;
 
-        let reply = self.client.chat(&messages, &[bash_tool()])?;
+        let reply = self.client.chat(&messages, &self.tools)?;
         self.spend += reply.cost;
         Ok(reply.message)
     }
 
-    fn execute(&self, call: &Value) -> String {
-        if call["function"]["name"] != "bash" {
-            return format!(
-                "Error: herramienta desconocida {}",
-                call["function"]["name"]
-            );
-        }
-        let args: Value =
+    fn execute(&mut self, call: &Value) -> String {
+        let name = call["function"]["name"].as_str().unwrap_or_default();
+        let arguments: Value =
             serde_json::from_str(call["function"]["arguments"].as_str().unwrap_or("{}"))
                 .unwrap_or(Value::Null);
+        if name == "bash" {
+            return self.run_command(&arguments);
+        }
+        if self.mcp.has(name) {
+            return self.run_mcp(name, arguments);
+        }
+        format!("Error: herramienta desconocida {name}")
+    }
+
+    fn run_command(&self, args: &Value) -> String {
         let Some(command) = args["command"].as_str() else {
             return "Error: falta el argumento command".to_string();
         };
@@ -146,6 +166,19 @@ impl Agent {
             return "El usuario rechazó este comando.".to_string();
         }
         run_bash(command, &self.session.env(), COMMAND_TIMEOUT)
+    }
+
+    fn run_mcp(&mut self, name: &str, arguments: Value) -> String {
+        let arguments = if arguments.is_null() {
+            json!({})
+        } else {
+            arguments
+        };
+        println!("  mcp: {name} {arguments}");
+        if !self.auto_yes && !confirm() {
+            return "El usuario rechazó este comando.".to_string();
+        }
+        self.mcp.call(name, arguments)
     }
 }
 
@@ -172,7 +205,7 @@ mod tests {
     fn budget_reports_spend_and_context_usage() {
         let client = Client::from_env().unwrap();
         let session = Session::create().unwrap();
-        let mut agent = Agent::new(client, session, true, 1000);
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default());
         agent.spend = 0.0123;
         let budget = agent.budget();
         assert!(budget.contains("spend $0.0123"), "{budget}");
