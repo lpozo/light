@@ -67,6 +67,15 @@ impl Context {
         self.groups.iter().map(Group::tokens).sum()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    pub fn replace_with(&mut self, text: String) {
+        self.groups.clear();
+        self.add(vec![json!({ "role": "user", "content": text })]);
+    }
+
     pub fn remove_from(&mut self, id: u64) {
         self.groups.retain(|group| group.id < id);
     }
@@ -118,6 +127,17 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_with_leaves_a_single_summary_group() {
+        let mut context = Context::default();
+        context.add(vec![json!({ "role": "user", "content": "uno" })]);
+        context.add(vec![json!({ "role": "user", "content": "dos" })]);
+        context.replace_with("resumen".to_string());
+        let messages = context.messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["content"], "resumen");
+    }
 
     fn text(content: &str) -> Vec<Value> {
         vec![json!({ "role": "user", "content": content })]

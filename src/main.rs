@@ -1,6 +1,7 @@
 mod agent;
 mod budget;
 mod client;
+mod commands;
 mod context;
 mod ctx;
 mod markdown;
@@ -12,6 +13,7 @@ mod tui;
 mod ui;
 
 use agent::Agent;
+use commands::Command;
 use session::Session;
 use skills::Expanded;
 use std::collections::BTreeMap;
@@ -111,7 +113,38 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 continue;
             }
             Some(Expanded::Turn(message)) => message,
-            None => line.to_string(),
+            None => match commands::parse(line) {
+                Some(Command::Exit) => break,
+                Some(Command::Clear) => {
+                    agent.clear();
+                    println!("Conversación borrada.\n");
+                    continue;
+                }
+                Some(Command::New) => {
+                    let dir = agent.new_conversation()?;
+                    println!("Nueva conversación · sesión: {dir}\n");
+                    continue;
+                }
+                Some(Command::Compact) => {
+                    println!("Compactando la conversación…");
+                    match agent.compact(&mut ui) {
+                        Ok(_) => println!("\n[{}]\n", agent.budget()),
+                        Err(err) => eprintln!("\nError: {err}"),
+                    }
+                    continue;
+                }
+                Some(Command::Help) => {
+                    println!(
+                        "Comandos: /new, /compact, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                    );
+                    continue;
+                }
+                Some(Command::Unknown(other)) => {
+                    eprintln!("Comando desconocido: {other}. Prueba /help.\n");
+                    continue;
+                }
+                None => line.to_string(),
+            },
         };
 
         print!("\nAsistente: ");

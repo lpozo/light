@@ -9,6 +9,7 @@ use crate::ui::Ui;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fmt;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -35,6 +36,10 @@ is done, reply to the user without calling a tool.";
 
 const MAX_STEPS: usize = 30;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+const COMPACT_PROMPT: &str = "Summarize the conversation so far so that work can continue later without \
+losing anything important. Keep every fact the user stated about themselves or their project (names, \
+preferences, goals, constraints), the decisions taken, relevant files and commands, results, and what is \
+still pending. Write it as plain sentences, not tables. Reply only with the summary, in the user's language.";
 
 #[derive(Debug)]
 pub struct Cancelled;
@@ -119,6 +124,39 @@ impl Agent {
 
     pub fn clear(&mut self) {
         self.context = Context::default();
+    }
+
+    pub fn new_conversation(&mut self) -> io::Result<String> {
+        self.session = Session::create()?;
+        self.context = Context::default();
+        self.started = Instant::now();
+        self.spend = 0.0;
+        Ok(self.session.dir().display().to_string())
+    }
+
+    pub fn compact(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
+        self.apply_queued_ops();
+        if self.context.is_empty() {
+            return Ok("No hay conversación que compactar.".to_string());
+        }
+        let mut messages = vec![json!({ "role": "system", "content": self.system })];
+        messages.extend(self.context.messages());
+        messages.push(json!({ "role": "user", "content": COMPACT_PROMPT }));
+
+        let reply = self
+            .client
+            .chat(&messages, &[], &self.cancel, &mut |delta| {
+                ui.text_delta(delta)
+            })?;
+        self.spend += reply.cost;
+        let summary =
+            strip_reasoning(reply.message["content"].as_str().unwrap_or_default()).to_string();
+        if summary.is_empty() {
+            return Err("el modelo no devolvió un resumen".into());
+        }
+        self.context
+            .replace_with(format!("[Summary of earlier context]\n{summary}"));
+        Ok(summary)
     }
 
     pub fn turn(&mut self, input: &str, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
@@ -246,6 +284,13 @@ impl Agent {
     }
 }
 
+fn strip_reasoning(text: &str) -> &str {
+    let answer = text
+        .rsplit_once("</think>")
+        .map_or(text, |(_, after)| after);
+    answer.trim()
+}
+
 fn is_context_command(command: &str) -> bool {
     command.split_whitespace().next() == Some("ctx")
 }
@@ -253,6 +298,7 @@ fn is_context_command(command: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::PlainUi;
 
     #[test]
     fn skills_index_is_sent_only_when_enabled() {
@@ -271,6 +317,36 @@ mod tests {
         assert!(agent.system.contains("- demo: Haz algo"));
         agent.set_skills(false);
         assert!(!agent.system.contains("# Skills"));
+    }
+
+    #[test]
+    fn compact_without_history_does_not_call_the_model() {
+        let client = Client::from_env().unwrap();
+        let session = Session::create().unwrap();
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
+        let summary = agent.compact(&mut PlainUi).unwrap();
+        assert_eq!(summary, "No hay conversación que compactar.");
+    }
+
+    #[test]
+    fn summaries_drop_the_reasoning_block() {
+        assert_eq!(strip_reasoning("pienso...</think>\nResumen"), "Resumen");
+        assert_eq!(strip_reasoning("  Resumen  "), "Resumen");
+    }
+
+    #[test]
+    fn new_conversation_resets_context_and_spend() {
+        let client = Client::from_env().unwrap();
+        let session = Session::create().unwrap();
+        let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
+        agent.spend = 0.5;
+        agent
+            .context
+            .add(vec![json!({ "role": "user", "content": "hola" })]);
+        let dir = agent.new_conversation().unwrap();
+        assert!(agent.context.is_empty());
+        assert_eq!(agent.budget().spend, 0.0);
+        assert!(dir.contains("light-"));
     }
 
     #[test]

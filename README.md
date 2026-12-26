@@ -61,14 +61,16 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 
 Comandos:
 
-- `/clear`: borra la conversación y el contexto del modelo.
+- `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. Las sesiones anteriores se conservan en disco.
+- `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
+- `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
 - `/skills`: lista los skills y muestra si el modelo los usa.
 - `/skills on` y `/skills off`: activa o desactiva los skills para el modelo durante la sesión.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
 - `/help`: muestra los atajos.
 - `/exit`: sale del programa.
 
-Con `--plain` se usa un REPL de línea, con las mismas confirmaciones. Sirve para pipes o terminales sin soporte de pantalla completa.
+Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mismos comandos. Sirve para pipes o terminales sin soporte de pantalla completa.
 
 ## Cómo funciona
 
