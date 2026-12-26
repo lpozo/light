@@ -96,7 +96,7 @@ impl Agent {
     fn run_turn(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
         for _ in 0..MAX_STEPS {
             self.apply_queued_ops();
-            let message = self.complete()?;
+            let message = self.complete(ui)?;
             let calls = message["tool_calls"]
                 .as_array()
                 .cloned()
@@ -127,7 +127,7 @@ impl Agent {
         }
     }
 
-    fn complete(&mut self) -> Result<Value, Box<dyn Error>> {
+    fn complete(&mut self, ui: &mut dyn Ui) -> Result<Value, Box<dyn Error>> {
         let budget = self.budget().to_string();
         let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
         messages.extend(self.context.messages());
@@ -140,7 +140,9 @@ impl Agent {
         state["budget"] = json!(budget);
         self.session.write_state(&state)?;
 
-        let reply = self.client.chat(&messages, &self.tools)?;
+        let reply = self
+            .client
+            .chat(&messages, &self.tools, &mut |delta| ui.text_delta(delta))?;
         self.spend += reply.cost;
         Ok(reply.message)
     }

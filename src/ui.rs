@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::sync::mpsc::{Sender, channel};
 
 pub trait Ui {
+    fn text_delta(&mut self, delta: &str);
     fn tool_call(&mut self, label: &str);
     fn tool_output(&mut self, output: &str);
     fn approve(&mut self, label: &str) -> bool;
@@ -11,8 +12,13 @@ pub trait Ui {
 pub struct PlainUi;
 
 impl Ui for PlainUi {
+    fn text_delta(&mut self, delta: &str) {
+        print!("{delta}");
+        let _ = io::stdout().flush();
+    }
+
     fn tool_call(&mut self, label: &str) {
-        println!("  {label}");
+        println!("\n  {label}");
     }
 
     fn tool_output(&mut self, _output: &str) {}
@@ -30,6 +36,7 @@ impl Ui for PlainUi {
 }
 
 pub enum UiMsg {
+    TextDelta(String),
     ToolCall(String),
     ToolOutput(String),
     Approval {
@@ -45,6 +52,10 @@ pub enum UiMsg {
 pub struct ChannelUi(pub Sender<UiMsg>);
 
 impl Ui for ChannelUi {
+    fn text_delta(&mut self, delta: &str) {
+        let _ = self.0.send(UiMsg::TextDelta(delta.to_string()));
+    }
+
     fn tool_call(&mut self, label: &str) {
         let _ = self.0.send(UiMsg::ToolCall(label.to_string()));
     }

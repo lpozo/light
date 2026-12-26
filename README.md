@@ -50,6 +50,8 @@ Atajos:
 | `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
 | `Ctrl+C` | Salir |
 
+Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final.
+
 Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
 
 Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que pulses `Ctrl+O`.
@@ -128,5 +130,4 @@ cargo fmt
 - No hay sandbox: los comandos se ejecutan con los permisos del usuario. Usa la confirmación.
 - El historial no persiste entre ejecuciones.
 - El cálculo de tokens es una aproximación.
-- La respuesta aparece completa al terminar; no hay streaming todavía.
 - No se puede cancelar un turno en curso: `Esc` no interrumpe al modelo.

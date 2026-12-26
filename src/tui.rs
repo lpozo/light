@@ -41,6 +41,7 @@ enum Request {
 enum Kind {
     User,
     Assistant,
+    Streaming,
     Tool { output: Option<String> },
     Info,
     Error,
@@ -161,7 +162,17 @@ impl App {
     fn drain_events(&mut self) {
         while let Ok(msg) = self.events.try_recv() {
             match msg {
-                UiMsg::ToolCall(label) => self.push(Kind::Tool { output: None }, label),
+                UiMsg::TextDelta(delta) => match self.entries.last_mut() {
+                    Some(Entry {
+                        kind: Kind::Streaming,
+                        text,
+                    }) => text.push_str(&delta),
+                    _ => self.push(Kind::Streaming, delta),
+                },
+                UiMsg::ToolCall(label) => {
+                    self.finish_streaming();
+                    self.push(Kind::Tool { output: None }, label);
+                }
                 UiMsg::ToolOutput(output) => {
                     if let Some(Entry {
                         kind: Kind::Tool { output: slot },
@@ -176,11 +187,31 @@ impl App {
                     self.busy = false;
                     self.budget = budget;
                     match result {
-                        Ok(text) => self.push(Kind::Assistant, text),
-                        Err(err) => self.push(Kind::Error, err),
+                        Ok(text) => match self.entries.last_mut() {
+                            Some(Entry {
+                                kind: Kind::Streaming,
+                                text: streamed,
+                            }) => {
+                                *streamed = text;
+                                self.finish_streaming();
+                            }
+                            _ => self.push(Kind::Assistant, text),
+                        },
+                        Err(err) => {
+                            self.finish_streaming();
+                            self.push(Kind::Error, err);
+                        }
                     }
                 }
             }
+        }
+    }
+
+    fn finish_streaming(&mut self) {
+        if let Some(Entry { kind, .. }) = self.entries.last_mut()
+            && matches!(kind, Kind::Streaming)
+        {
+            *kind = Kind::Assistant;
         }
     }
 
@@ -391,6 +422,13 @@ impl App {
                     &mut lines,
                     "Asistente: ",
                     &entry.text,
+                    width,
+                    Style::new().green().bold(),
+                ),
+                Kind::Streaming => push_text(
+                    &mut lines,
+                    "Asistente: ",
+                    &format!("{}▌", entry.text),
                     width,
                     Style::new().green().bold(),
                 ),

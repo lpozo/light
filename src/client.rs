@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
+use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 pub struct Client {
@@ -39,8 +41,18 @@ impl Client {
         })
     }
 
-    pub fn chat(&self, messages: &[Value], tools: &[Value]) -> Result<Reply, Box<dyn Error>> {
-        let mut body = json!({ "model": self.model, "messages": messages });
+    pub fn chat(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Reply, Box<dyn Error>> {
+        let mut body = json!({
+            "model": self.model,
+            "messages": messages,
+            "stream": true,
+            "stream_options": { "include_usage": true }
+        });
         if !tools.is_empty() {
             body["tools"] = Value::Array(tools.to_vec());
         }
@@ -51,18 +63,165 @@ impl Client {
             .json(&body)
             .send()?;
         let status = response.status();
-        let value: Value = response.json()?;
         if !status.is_success() {
-            return Err(format!("HTTP {status}: {value}").into());
+            let text = response.text()?;
+            return Err(format!("HTTP {status}: {text}").into());
         }
+        read_stream(BufReader::new(response), on_text)
+    }
+}
 
-        let message = value["choices"][0]["message"].clone();
-        if message.is_null() {
-            return Err(format!("respuesta inesperada: {value}").into());
+#[derive(Default)]
+struct PartialCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+#[derive(Default)]
+struct Assembler {
+    content: String,
+    calls: BTreeMap<u64, PartialCall>,
+    cost: f64,
+}
+
+impl Assembler {
+    fn push(&mut self, chunk: &Value, on_text: &mut dyn FnMut(&str)) -> Result<(), Box<dyn Error>> {
+        if let Some(error) = chunk.get("error") {
+            return Err(format!("error en el stream: {error}").into());
         }
-        Ok(Reply {
+        if let Some(cost) = chunk["usage"]["cost"].as_f64() {
+            self.cost = cost;
+        }
+        let delta = &chunk["choices"][0]["delta"];
+        if let Some(text) = delta["content"].as_str()
+            && !text.is_empty()
+        {
+            self.content.push_str(text);
+            on_text(text);
+        }
+        for item in delta["tool_calls"].as_array().into_iter().flatten() {
+            let call = self
+                .calls
+                .entry(item["index"].as_u64().unwrap_or(0))
+                .or_default();
+            if let Some(id) = item["id"].as_str()
+                && !id.is_empty()
+            {
+                call.id = id.to_string();
+            }
+            if let Some(name) = item["function"]["name"].as_str()
+                && !name.is_empty()
+            {
+                call.name = name.to_string();
+            }
+            if let Some(arguments) = item["function"]["arguments"].as_str() {
+                call.arguments.push_str(arguments);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Reply {
+        let mut message = json!({ "role": "assistant", "content": self.content });
+        if !self.calls.is_empty() {
+            let calls: Vec<Value> = self
+                .calls
+                .into_values()
+                .enumerate()
+                .map(|(index, call)| {
+                    let id = if call.id.is_empty() {
+                        format!("call_{index}")
+                    } else {
+                        call.id
+                    };
+                    let arguments = if call.arguments.is_empty() {
+                        "{}".to_string()
+                    } else {
+                        call.arguments
+                    };
+                    json!({
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": call.name, "arguments": arguments }
+                    })
+                })
+                .collect();
+            message["tool_calls"] = Value::Array(calls);
+        }
+        Reply {
             message,
-            cost: value["usage"]["cost"].as_f64().unwrap_or(0.0),
-        })
+            cost: self.cost,
+        }
+    }
+}
+
+fn read_stream(
+    reader: impl BufRead,
+    on_text: &mut dyn FnMut(&str),
+) -> Result<Reply, Box<dyn Error>> {
+    let mut assembler = Assembler::default();
+    for line in reader.lines() {
+        let line = line?;
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            break;
+        }
+        if data.is_empty() {
+            continue;
+        }
+        let chunk: Value = serde_json::from_str(data)?;
+        assembler.push(&chunk, on_text)?;
+    }
+    Ok(assembler.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(sse: &str) -> (Result<Reply, String>, Vec<String>) {
+        let mut deltas = Vec::new();
+        let result = read_stream(sse.as_bytes(), &mut |d| deltas.push(d.to_string()))
+            .map_err(|err| err.to_string());
+        (result, deltas)
+    }
+
+    #[test]
+    fn emits_text_deltas_and_builds_the_message() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hola\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\", mundo\"}}]}\n\n\
+                   data: {\"choices\":[],\"usage\":{\"cost\":0.002}}\n\n\
+                   data: [DONE]\n\n";
+        let (result, deltas) = parse(sse);
+        let reply = result.unwrap();
+        assert_eq!(deltas, ["Hola", ", mundo"]);
+        assert_eq!(reply.message["content"], "Hola, mundo");
+        assert!(reply.message.get("tool_calls").is_none());
+        assert_eq!(reply.cost, 0.002);
+    }
+
+    #[test]
+    fn assembles_tool_calls_split_across_chunks() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"comm\"}}]}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"and\\\":\\\"ls\\\"}\"}}]}}]}\n\n\
+                   data: [DONE]\n\n";
+        let (result, deltas) = parse(sse);
+        let reply = result.unwrap();
+        assert!(deltas.is_empty());
+        let call = &reply.message["tool_calls"][0];
+        assert_eq!(call["id"], "call_a");
+        assert_eq!(call["function"]["name"], "bash");
+        assert_eq!(call["function"]["arguments"], "{\"command\":\"ls\"}");
+    }
+
+    #[test]
+    fn reports_errors_sent_inside_the_stream() {
+        let sse = "data: {\"error\":{\"message\":\"boom\"}}\n\n";
+        let (result, _) = parse(sse);
+        assert!(result.is_err_and(|err| err.contains("boom")));
     }
 }
