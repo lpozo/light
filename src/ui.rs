@@ -39,14 +39,14 @@ pub enum UiMsg {
     TextDelta(String),
     ToolCall(String),
     ToolOutput(String),
-    Approval {
-        label: String,
-        reply: Sender<bool>,
-    },
-    Done {
-        result: Result<String, String>,
-        budget: Budget,
-    },
+    Approval { label: String, reply: Sender<bool> },
+    Done { outcome: Outcome, budget: Budget },
+}
+
+pub enum Outcome {
+    Text(String),
+    Cancelled,
+    Failed(String),
 }
 
 pub struct ChannelUi(pub Sender<UiMsg>);

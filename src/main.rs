@@ -3,6 +3,7 @@ mod budget;
 mod client;
 mod context;
 mod ctx;
+mod markdown;
 mod mcp;
 mod session;
 mod tools;
