@@ -56,7 +56,7 @@ Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.con
 
 ### Interfaz
 
-La TUI se dibuja en la parte inferior de la terminal, sin pantalla completa: la conversación se escribe en el historial del terminal, así que puedes desplazarte con la rueda o con el scroll del propio terminal. Debajo quedan una zona de trabajo en vivo (respuesta en curso o herramienta en ejecución), el compositor de mensajes, una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y una línea de atajos.
+La TUI tiene la transcripción (arriba), el compositor de mensajes, una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y una línea de atajos (abajo).
 
 Atajos:
 
@@ -65,12 +65,13 @@ Atajos:
 | `Enter` | Enviar el mensaje |
 | `Alt+Enter` o `Ctrl+J` | Nueva línea en el mensaje |
 | `↑` / `↓` | Historial de mensajes (si el mensaje tiene una sola línea) |
+| `PgUp` / `PgDn` | Desplazar la transcripción |
 | `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
-| `Ctrl+O` | Expandir o contraer las salidas de herramientas (afecta a las que aún no se han escrito en el historial) |
-| `Ctrl+L` | Limpiar la pantalla visible (no borra el historial del terminal ni el contexto del modelo) |
+| `Ctrl+O` | Expandir o contraer las salidas de herramientas |
+| `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
 | `Ctrl+C` | Salir |
 
-Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final, y se renderizan como Markdown: encabezados, negritas, cursivas, listas, citas, tablas, enlaces y bloques de código. Cuando una respuesta termina, pasa al historial del terminal.
+Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final, y se renderizan como Markdown: encabezados, negritas, cursivas, listas, citas, tablas, enlaces y bloques de código.
 
 Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
 
