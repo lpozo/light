@@ -180,7 +180,11 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let mut app = App::new(info, requests_tx, events_rx, cancel);
     app.budget = budget;
     let mut terminal = ratatui::init();
-    let result = app.run(&mut terminal);
+    let result = ratatui::crossterm::execute!(
+        io::stdout(),
+        ratatui::crossterm::terminal::Clear(ratatui::crossterm::terminal::ClearType::All)
+    )
+    .and_then(|_| app.run(&mut terminal));
     ratatui::restore();
     result
 }
