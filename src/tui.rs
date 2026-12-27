@@ -8,8 +8,9 @@ use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
 use ratatui::backend::Backend;
+use ratatui::crossterm::cursor::MoveTo;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::crossterm::terminal::disable_raw_mode;
+use ratatui::crossterm::terminal::{ClearType, disable_raw_mode};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -185,6 +186,11 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
 
     let mut app = App::new(info, requests_tx, events_rx, cancel);
     app.budget = budget;
+    ratatui::crossterm::execute!(
+        io::stdout(),
+        ratatui::crossterm::terminal::Clear(ClearType::All),
+        MoveTo(0, 0)
+    )?;
     let mut terminal = ratatui::init_with_options(TerminalOptions {
         viewport: Viewport::Inline(VIEWPORT_HEIGHT),
     });
