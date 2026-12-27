@@ -7,14 +7,12 @@ use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
 use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
-use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::crossterm::terminal::disable_raw_mode;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
-use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
 use std::cell::Cell;
 use std::error::Error;
 use std::io;
@@ -27,12 +25,10 @@ use std::time::Duration;
 
 const PREVIEW_LINES: usize = 5;
 const MAX_COMPOSER_ROWS: usize = 6;
-const VIEWPORT_HEIGHT: u16 = 14;
-const FLUSH_ROWS: usize = 256;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const HELP: &str = "Atajos:
   Enter enviar · Alt+Enter o Ctrl+J nueva línea
-  ↑/↓ historial (con una sola línea) · la rueda o el scroll del terminal recorren el historial
+  ↑/↓ historial (con una sola línea) · PgUp/PgDn desplazar
   Esc cancela el turno en curso · Ctrl+O expandir o contraer salidas
   Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
@@ -162,9 +158,7 @@ pub struct App {
     cancel: Arc<AtomicBool>,
     skills_scope: Scope,
     tick: usize,
-    flushed: usize,
-    wipe: bool,
-    viewport_top: u16,
+    scroll: usize,
     expand: bool,
     approval: Option<Approval>,
     picker: Option<Picker>,
@@ -185,14 +179,9 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
 
     let mut app = App::new(info, requests_tx, events_rx, cancel);
     app.budget = budget;
-    let mut terminal = ratatui::init_with_options(TerminalOptions {
-        viewport: Viewport::Inline(VIEWPORT_HEIGHT),
-    });
+    let mut terminal = ratatui::init();
     let result = app.run(&mut terminal);
-    let _ = disable_raw_mode();
-    let _ = terminal.clear();
-    let _ = terminal.set_cursor_position(Position::new(0, app.viewport_top));
-    let _ = terminal.show_cursor();
+    ratatui::restore();
     result
 }
 
@@ -326,9 +315,7 @@ impl App {
             cancel,
             skills_scope: info.skills_scope,
             tick: 0,
-            flushed: 0,
-            wipe: false,
-            viewport_top: 0,
+            scroll: 0,
             expand: false,
             approval: None,
             picker: None,
@@ -363,14 +350,7 @@ impl App {
         while !self.should_quit {
             self.drain_events();
             self.tick = self.tick.wrapping_add(1);
-            if self.wipe {
-                self.wipe = false;
-                terminal.backend_mut().clear()?;
-                terminal.clear()?;
-            }
-            self.flush(terminal)?;
-            let completed = terminal.draw(|frame| self.render(frame))?;
-            self.viewport_top = completed.area.y;
+            terminal.draw(|frame| self.render(frame))?;
             if event::poll(Duration::from_millis(100))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
@@ -471,44 +451,6 @@ impl App {
         });
     }
 
-    fn clear_screen(&mut self) {
-        self.entries.clear();
-        self.flushed = 0;
-        self.wipe = true;
-    }
-
-    fn is_done(&self, index: usize) -> bool {
-        match self.entries[index].kind {
-            Kind::Streaming => false,
-            Kind::Tool { output: None } => index + 1 < self.entries.len(),
-            _ => true,
-        }
-    }
-
-    fn flushable_end(&self) -> usize {
-        let mut end = self.flushed;
-        while end < self.entries.len() && self.is_done(end) {
-            end += 1;
-        }
-        end
-    }
-
-    fn flush(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
-        let end = self.flushable_end();
-        if end == self.flushed {
-            return Ok(());
-        }
-        let width = terminal.size()?.width as usize;
-        let lines = self.transcript_lines(&self.entries[self.flushed..end], width);
-        self.flushed = end;
-        for chunk in lines.chunks(FLUSH_ROWS) {
-            terminal.insert_before(chunk.len() as u16, |buf| {
-                Paragraph::new(chunk.to_vec()).render(buf.area, buf)
-            })?;
-        }
-        Ok(())
-    }
-
     fn on_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
@@ -539,7 +481,7 @@ impl App {
             KeyCode::Esc => self.cancel_turn(),
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
-            KeyCode::Char('l') if ctrl => self.clear_screen(),
+            KeyCode::Char('l') if ctrl => self.entries.clear(),
             KeyCode::Char(c) if !ctrl => self.insert(c),
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete(),
@@ -549,6 +491,8 @@ impl App {
             KeyCode::End => self.cursor = self.composer.len(),
             KeyCode::Up => self.history_prev(),
             KeyCode::Down => self.history_next(),
+            KeyCode::PageUp => self.scroll += 10,
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
             _ => {}
         }
     }
@@ -611,6 +555,7 @@ impl App {
         };
         self.history.push(text.clone());
         self.push(Kind::User, text);
+        self.scroll = 0;
         self.busy = true;
         self.cancel.store(false, Ordering::SeqCst);
         let _ = self.requests.send(Request::Turn(message));
@@ -620,12 +565,12 @@ impl App {
         match commands::parse(text) {
             Some(Command::Exit) => self.should_quit = true,
             Some(Command::Clear) => {
-                self.clear_screen();
+                self.entries.clear();
                 let _ = self.requests.send(Request::Clear);
                 self.push(Kind::Info, "Conversación borrada.");
             }
             Some(Command::New) => {
-                self.clear_screen();
+                self.entries.clear();
                 let _ = self.requests.send(Request::New);
             }
             Some(Command::Compact) => {
@@ -740,12 +685,12 @@ impl App {
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
         self.render_status(frame, status);
         frame.render_widget(
-            Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir")
+            Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir")
                 .style(Style::new().dim()),
             hints,
         );
         if let Some(picker) = &self.picker {
-            render_picker(frame, area, picker);
+            render_picker(frame, transcript, picker);
         }
         if let Some(form) = &self.provider_form {
             render_provider_form(frame, area, form, &self.info.providers_path);
@@ -820,14 +765,18 @@ impl App {
     }
 
     fn render_transcript(&self, frame: &mut Frame, area: Rect) {
-        let lines = self.transcript_lines(&self.entries[self.flushed..], area.width as usize);
-        let start = lines.len().saturating_sub(area.height as usize);
-        frame.render_widget(Paragraph::new(lines[start..].to_vec()), area);
+        let width = area.width as usize;
+        let lines = self.transcript_lines(width);
+        let visible = area.height as usize;
+        let max_scroll = lines.len().saturating_sub(visible);
+        let end = lines.len() - self.scroll.min(max_scroll);
+        let start = end.saturating_sub(visible);
+        frame.render_widget(Paragraph::new(lines[start..end].to_vec()), area);
     }
 
-    fn transcript_lines(&self, entries: &[Entry], width: usize) -> Vec<Line<'static>> {
+    fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        for entry in entries {
+        for entry in &self.entries {
             if matches!(entry.kind, Kind::User | Kind::Assistant | Kind::Streaming)
                 && !lines.is_empty()
             {
@@ -1450,36 +1399,10 @@ mod tests {
         let output: String = (1..=20).map(|n| format!("{n}\n")).collect();
         events.send(UiMsg::ToolOutput(output)).unwrap();
         app.drain_events();
-        let collapsed = app.transcript_lines(&app.entries, 80).len();
+        let collapsed = app.transcript_lines(80).len();
         press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
-        let expanded = app.transcript_lines(&app.entries, 80).len();
+        let expanded = app.transcript_lines(80).len();
         assert!(expanded > collapsed);
-    }
-
-    #[test]
-    fn only_finished_entries_are_flushed_to_the_scrollback() {
-        let (mut app, _requests, _events) = app();
-        app.push(Kind::User, "hola");
-        app.push(Kind::Assistant, "respuesta");
-        app.push(Kind::Streaming, "parcial");
-        assert_eq!(app.flushable_end(), 2);
-        app.finish_streaming();
-        assert_eq!(app.flushable_end(), 3);
-        app.push(Kind::Tool { output: None }, "$ ls");
-        assert_eq!(app.flushable_end(), 3);
-        app.push(Kind::Info, "siguiente");
-        assert_eq!(app.flushable_end(), 5);
-    }
-
-    #[test]
-    fn clearing_the_screen_forgets_the_flushed_entries() {
-        let (mut app, _requests, _events) = app();
-        app.push(Kind::Info, "algo");
-        app.flushed = app.entries.len();
-        app.clear_screen();
-        assert!(app.entries.is_empty());
-        assert_eq!(app.flushed, 0);
-        assert!(app.wipe);
     }
 
     #[test]
