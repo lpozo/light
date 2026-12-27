@@ -7,7 +7,6 @@ use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
 use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
-use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -181,10 +180,7 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let mut app = App::new(info, requests_tx, events_rx, cancel);
     app.budget = budget;
     let mut terminal = ratatui::init();
-    let result = terminal
-        .backend_mut()
-        .clear()
-        .and_then(|_| app.run(&mut terminal));
+    let result = app.run(&mut terminal);
     ratatui::restore();
     result
 }
