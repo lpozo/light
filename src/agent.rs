@@ -566,7 +566,7 @@ mod tests {
         let session = Session::create().unwrap();
         let skill = Skill {
             name: "demo".to_string(),
-            description: "Haz algo".to_string(),
+            description: "Do something".to_string(),
             path: "/skills/demo/SKILL.md".into(),
             model_invocable: true,
             origin: crate::skills::Origin::Global,
@@ -575,7 +575,7 @@ mod tests {
         assert!(agent.skills_enabled().is_empty());
         assert!(!agent.prompt().contains("# Skills"));
         agent.set_skills(BTreeSet::from(["demo".to_string()]));
-        assert!(agent.prompt().contains("- demo: Haz algo"));
+        assert!(agent.prompt().contains("- demo: Do something"));
         agent.set_skills(BTreeSet::new());
         assert!(!agent.prompt().contains("# Skills"));
     }

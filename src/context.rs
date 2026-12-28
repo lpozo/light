@@ -178,10 +178,10 @@ mod tests {
         let mut context = Context::default();
         context.add(vec![json!({ "role": "user", "content": "one" })]);
         context.add(vec![json!({ "role": "user", "content": "two" })]);
-        context.replace_with("resumen".to_string());
+        context.replace_with("summary".to_string());
         let messages = context.messages();
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0]["content"], "resumen");
+        assert_eq!(messages[0]["content"], "summary");
     }
 
     fn text(content: &str) -> Vec<Value> {
@@ -217,12 +217,12 @@ mod tests {
         let mut context = sample();
         context.apply(Op::Summarize {
             ids: vec![3, 2],
-            text: "resumen".to_string(),
+            text: "summary".to_string(),
         });
         let texts = contents(&context);
         assert_eq!(texts.len(), 3);
         assert_eq!(texts[0], "one");
-        assert_eq!(texts[1], format!("{SUMMARY_PREFIX}resumen"));
+        assert_eq!(texts[1], format!("{SUMMARY_PREFIX}summary"));
         assert_eq!(texts[2], "four");
     }
 
@@ -252,7 +252,7 @@ mod tests {
     fn replaying_the_journal_rebuilds_the_same_context() {
         let mut context = sample();
         context.apply(Op::Drop { ids: vec![2] });
-        context.replace_with("resumen".to_string());
+        context.replace_with("summary".to_string());
         context.add(text("five"));
         let events = context.take_journal();
         let rebuilt = Context::from_events(&events);
