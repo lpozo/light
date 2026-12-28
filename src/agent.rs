@@ -11,6 +11,7 @@ use crate::skills::{self, Scope, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -47,6 +48,13 @@ losing anything important. Keep every fact the user stated about themselves or t
 preferences, goals, constraints), the decisions taken, relevant files and commands, results, and what is \
 still pending. Write it as plain sentences, not tables. Reply only with the summary, in the user's language.";
 
+const SUGGEST_PROMPT: &str = "List the facts worth remembering about the user for future conversations: who they are, \
+their work and projects, stable preferences and constraints, and how they want you to behave. Only include \
+what the user stated or clearly confirmed. Skip one-off requests, temporary states, and anything sensitive \
+such as passwords, keys or health details, unless the user explicitly asked you to remember it. Do not repeat \
+facts already in your memory. Write each fact as one short sentence in the user's language, one per line, \
+prefixed with \"- \". If there is nothing worth remembering, reply with exactly NONE. Reply only with the list.";
+
 #[derive(Debug)]
 pub struct Cancelled;
 
@@ -75,6 +83,7 @@ pub struct Agent {
     conversation: Option<String>,
     memory_file: Option<PathBuf>,
     memory: Vec<String>,
+    suggestions: Vec<String>,
 }
 
 impl Agent {
@@ -105,6 +114,7 @@ impl Agent {
             conversation: None,
             memory_file: None,
             memory: Vec::new(),
+            suggestions: Vec::new(),
         }
     }
 
@@ -138,7 +148,8 @@ they help; do not recite them unless they are relevant.\n",
     }
 
     pub fn memory_command(&mut self, args: &str) -> String {
-        const USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número>";
+        const USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
+/memory suggest · /memory accept <números>";
         let Some(path) = self.memory_file.clone() else {
             return "No se guarda la memoria.".to_string();
         };
@@ -152,9 +163,73 @@ they help; do not recite them unless they are relevant.\n",
                     .map(|removed| format!("Recuerdo {number} borrado: {removed}")),
                 Err(_) => return USAGE.to_string(),
             },
+            "accept" => return self.accept_suggestions(&path, rest),
             _ => return USAGE.to_string(),
         };
         result.unwrap_or_else(|err| format!("Error: {err}"))
+    }
+
+    fn accept_suggestions(&mut self, path: &Path, args: &str) -> String {
+        if self.suggestions.is_empty() {
+            return "No hay sugerencias pendientes. Usa /memory suggest primero.".to_string();
+        }
+        let count = self.suggestions.len();
+        let mut chosen = BTreeSet::new();
+        for word in args.split_whitespace() {
+            match word.parse::<usize>() {
+                Ok(number) if (1..=count).contains(&number) => {
+                    chosen.insert(number);
+                }
+                _ => {
+                    return format!("No hay ninguna sugerencia «{word}». Elige entre 1 y {count}.");
+                }
+            }
+        }
+        if chosen.is_empty() {
+            return "Indica los números de las sugerencias a guardar, por ejemplo: /memory accept 1 3."
+                .to_string();
+        }
+        for number in &chosen {
+            if let Err(err) = memory::add(path, &self.suggestions[number - 1]) {
+                return format!("Error: {err}");
+            }
+        }
+        self.suggestions.clear();
+        format!("{} recuerdo(s) añadido(s).", chosen.len())
+    }
+
+    pub fn memory_suggest(&mut self) -> Result<String, Box<dyn Error>> {
+        if self.memory_file.is_none() {
+            return Ok("No se guarda la memoria.".to_string());
+        }
+        self.apply_queued_ops();
+        if self.context.is_empty() {
+            return Ok("No hay conversación de la que extraer recuerdos.".to_string());
+        }
+        self.reload_memory()?;
+        let mut messages = vec![json!({ "role": "system", "content": self.prompt() })];
+        messages.extend(self.context.messages());
+        messages.push(json!({ "role": "user", "content": SUGGEST_PROMPT }));
+
+        let reply = self
+            .client
+            .chat(&messages, &[], &self.cancel, &mut |_: &str| {})?;
+        self.spend += reply.cost;
+        let text = strip_reasoning(reply.message["content"].as_str().unwrap_or_default());
+        self.suggestions = parse_suggestions(text);
+        self.save()?;
+        if self.suggestions.is_empty() {
+            return Ok("No he encontrado nada que valga la pena recordar.".to_string());
+        }
+        let mut lines =
+            vec!["Recuerdos sugeridos (elige con /memory accept <números>):".to_string()];
+        lines.extend(
+            self.suggestions
+                .iter()
+                .enumerate()
+                .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1)),
+        );
+        Ok(lines.join("\n"))
     }
 
     pub fn set_store(&mut self, dir: Option<PathBuf>) {
@@ -464,6 +539,31 @@ they help; do not recite them unless they are relevant.\n",
     }
 }
 
+fn parse_suggestions(text: &str) -> Vec<String> {
+    if text.trim() == "NONE" {
+        return Vec::new();
+    }
+    text.lines()
+        .map(strip_marker)
+        .filter(|fact| !fact.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn strip_marker(line: &str) -> &str {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        return rest.trim();
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0
+        && let Some(rest) = line[digits..].strip_prefix(['.', ')'])
+    {
+        return rest.trim();
+    }
+    line
+}
+
 fn list_memory(path: &Path) -> String {
     match memory::load(path) {
         Ok(facts) if facts.is_empty() => {
@@ -642,6 +742,57 @@ mod tests {
         assert!(agent.memory_command("del 9").starts_with("Error"));
         assert!(agent.memory_command("borra todo").starts_with("Uso"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn suggestions_are_parsed_from_the_reply() {
+        assert_eq!(
+            parse_suggestions(
+                "1. Me llamo Pepe\n2) Trabajo en light\n- Tengo 3 gatos\n\n* Prefiero respuestas cortas"
+            ),
+            [
+                "Me llamo Pepe",
+                "Trabajo en light",
+                "Tengo 3 gatos",
+                "Prefiero respuestas cortas"
+            ]
+        );
+        assert!(parse_suggestions(" NONE ").is_empty());
+    }
+
+    #[test]
+    fn accept_adds_only_the_chosen_suggestions_and_clears_them() {
+        let dir = std::env::temp_dir().join(format!("light-agent-accept-{}", std::process::id()));
+        let path = dir.join("memory.md");
+        let mut agent = stored_agent(&dir);
+        agent.set_memory_file(Some(path.clone()));
+        assert!(
+            agent
+                .memory_command("accept 1")
+                .contains("No hay sugerencias")
+        );
+        agent.suggestions = vec!["Me llamo Pepe".to_string(), "Trabajo en light".to_string()];
+        assert!(agent.memory_command("accept 3").contains("«3»"));
+        assert_eq!(
+            agent.memory_command("accept 2 2"),
+            "1 recuerdo(s) añadido(s)."
+        );
+        assert_eq!(crate::memory::load(&path).unwrap(), ["Trabajo en light"]);
+        assert!(agent.suggestions.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn suggest_without_conversation_does_not_call_the_model() {
+        let dir = std::env::temp_dir().join(format!("light-agent-suggest-{}", std::process::id()));
+        let mut agent = stored_agent(&dir);
+        agent.set_memory_file(Some(dir.join("memory.md")));
+        assert!(
+            agent
+                .memory_suggest()
+                .unwrap()
+                .contains("No hay conversación")
+        );
     }
 
     #[test]
