@@ -1,11 +1,19 @@
-use crate::context::Op;
-use serde_json::Value;
+use crate::context::GroupInfo;
+use crate::journal::Op;
+use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Serialize, Deserialize)]
+pub struct State {
+    pub groups: Vec<GroupInfo>,
+    #[serde(default)]
+    pub budget: String,
+}
 
 pub struct Session {
     dir: PathBuf,
@@ -48,8 +56,10 @@ impl Session {
         ]
     }
 
-    pub fn write_state(&self, state: &Value) -> io::Result<()> {
-        fs::write(self.dir.join("state.json"), state.to_string())
+    pub fn write_state(&self, groups: Vec<GroupInfo>, budget: String) -> io::Result<()> {
+        let state = State { groups, budget };
+        let text = serde_json::to_string(&state).map_err(io::Error::other)?;
+        fs::write(self.dir.join("state.json"), text)
     }
 
     pub fn take_ops(&self) -> Vec<Op> {
@@ -65,6 +75,10 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+pub fn read_state(dir: &Path) -> Option<State> {
+    serde_json::from_str(&fs::read_to_string(dir.join("state.json")).ok()?).ok()
 }
 
 pub fn queued_ops(dir: &Path) -> Vec<Op> {

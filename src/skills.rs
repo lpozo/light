@@ -1,3 +1,4 @@
+use crate::paths;
 use std::env;
 use std::fs;
 use std::io;
@@ -81,8 +82,8 @@ pub fn default_sources() -> Vec<(Origin, PathBuf)> {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
             .collect(),
-        Err(_) => env::var_os("HOME")
-            .map(|home| vec![PathBuf::from(home).join(".agents/skills")])
+        Err(_) => paths::home_file(".agents/skills")
+            .map(|dir| vec![dir])
             .unwrap_or_default(),
     };
     sources.extend(global.into_iter().map(|dir| (Origin::Global, dir)));

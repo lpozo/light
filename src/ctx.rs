@@ -1,8 +1,7 @@
-use crate::context::Op;
-use crate::session::queued_ops;
-use serde_json::Value;
+use crate::journal::Op;
+use crate::session::{self, State, queued_ops};
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -53,10 +52,8 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn read_state(dir: &Path) -> Option<Value> {
-    fs::read_to_string(dir.join("state.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+fn read_state(dir: &Path) -> Option<State> {
+    session::read_state(dir)
 }
 
 fn budget(dir: &Path) -> i32 {
@@ -64,7 +61,7 @@ fn budget(dir: &Path) -> i32 {
         eprintln!("ctx: no state available yet");
         return 1;
     };
-    println!("{}", state["budget"].as_str().unwrap_or_default());
+    println!("{}", state.budget);
     0
 }
 
@@ -75,16 +72,8 @@ fn list(dir: &Path) -> i32 {
     };
     let pending = queued_ops(dir);
     let removed: Vec<u64> = pending.iter().flat_map(|op| op.ids().to_vec()).collect();
-    for group in state["groups"].as_array().into_iter().flatten() {
-        if removed.contains(&group["id"].as_u64().unwrap_or_default()) {
-            continue;
-        }
-        println!(
-            "{}\t~{} tokens\t{}",
-            group["id"],
-            group["tokens"],
-            group["preview"].as_str().unwrap_or_default()
-        );
+    for group in state.groups.iter().filter(|g| !removed.contains(&g.id)) {
+        println!("{}\t~{} tokens\t{}", group.id, group.tokens, group.preview);
     }
     for op in &pending {
         match op {

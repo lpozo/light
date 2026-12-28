@@ -1,22 +1,15 @@
-use crate::conversation::Event;
+use crate::journal::{Event, Op};
+use crate::text;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const PREVIEW_CHARS: usize = 60;
+pub const SUMMARY_PREFIX: &str = "[Summary of earlier context]\n";
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase")]
-pub enum Op {
-    Drop { ids: Vec<u64> },
-    Summarize { ids: Vec<u64>, text: String },
-}
-
-impl Op {
-    pub fn ids(&self) -> &[u64] {
-        match self {
-            Op::Drop { ids } | Op::Summarize { ids, .. } => ids,
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub id: u64,
+    pub tokens: usize,
+    pub preview: String,
 }
 
 struct Group {
@@ -38,8 +31,7 @@ impl Group {
                 .unwrap_or_default()
                 .to_string(),
         };
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        flat.chars().take(PREVIEW_CHARS).collect()
+        text::preview(&text)
     }
 }
 
@@ -152,7 +144,7 @@ impl Context {
                 self.next_id += 1;
                 let note = json!({
                     "role": "user",
-                    "content": format!("[Summary of earlier context]\n{text}")
+                    "content": format!("{SUMMARY_PREFIX}{text}")
                 });
                 self.groups.insert(
                     position,
@@ -165,19 +157,15 @@ impl Context {
         }
     }
 
-    pub fn describe(&self) -> Value {
-        let groups: Vec<Value> = self
-            .groups
+    pub fn describe(&self) -> Vec<GroupInfo> {
+        self.groups
             .iter()
-            .map(|group| {
-                json!({
-                    "id": group.id,
-                    "tokens": group.tokens(),
-                    "preview": group.preview(),
-                })
+            .map(|group| GroupInfo {
+                id: group.id,
+                tokens: group.tokens(),
+                preview: group.preview(),
             })
-            .collect();
-        json!({ "groups": groups })
+            .collect()
     }
 }
 
@@ -234,7 +222,7 @@ mod tests {
         let texts = contents(&context);
         assert_eq!(texts.len(), 3);
         assert_eq!(texts[0], "uno");
-        assert_eq!(texts[1], "[Summary of earlier context]\nresumen");
+        assert_eq!(texts[1], format!("{SUMMARY_PREFIX}resumen"));
         assert_eq!(texts[2], "cuatro");
     }
 
@@ -256,8 +244,8 @@ mod tests {
     #[test]
     fn describe_lists_ids_and_previews() {
         let described = sample().describe();
-        assert_eq!(described["groups"][0]["id"], 1);
-        assert_eq!(described["groups"][0]["preview"], "uno");
+        assert_eq!(described[0].id, 1);
+        assert_eq!(described[0].preview, "uno");
     }
 
     #[test]

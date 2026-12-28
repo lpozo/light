@@ -1,26 +1,13 @@
-use crate::context::Op;
-use serde::{Deserialize, Serialize};
+use crate::journal::Event;
+use crate::paths;
+use crate::text;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const PREVIEW_CHARS: usize = 60;
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "lowercase")]
-pub enum Event {
-    Add { messages: Vec<Value> },
-    Remove { from: u64 },
-    Op { op: Op },
-    Replace { text: String },
-    Clear,
-    Budget { spend: f64, elapsed_secs: u64 },
-}
 
 #[derive(Debug, PartialEq)]
 pub enum Message {
@@ -36,7 +23,7 @@ pub struct Summary {
 }
 
 pub fn default_dir() -> Option<PathBuf> {
-    env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share/light/conversations"))
+    paths::home_file(".local/share/light/conversations")
 }
 
 pub fn new_id() -> String {
@@ -106,7 +93,7 @@ pub fn list(dir: &Path) -> io::Result<Vec<Summary>> {
         let first_user = transcript(&events)
             .into_iter()
             .find_map(|message| match message {
-                Message::User(text) => Some(preview_of(&text)),
+                Message::User(content) => Some(text::preview(&content)),
                 _ => None,
             });
         let Some(preview) = first_user else {
@@ -191,27 +178,11 @@ fn call_label(call: &Value) -> String {
     }
 }
 
-fn preview_of(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(PREVIEW_CHARS)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::temp_dir;
     use serde_json::json;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        env::temp_dir().join(format!("light-conv-{name}-{nanos}"))
-    }
 
     fn user(text: &str) -> Event {
         Event::Add {

@@ -1,4 +1,4 @@
-use crate::agent::Cancelled;
+use crate::error::Cancelled;
 use crate::providers::{self, ProviderConfig};
 use reqwest::blocking::RequestBuilder;
 use serde_json::{Value, json};

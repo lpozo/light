@@ -1,3 +1,4 @@
+use crate::paths;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -44,16 +45,12 @@ pub struct ProviderConfig {
 pub fn config_path() -> Option<PathBuf> {
     match env::var_os("LIGHT_PROVIDERS_CONFIG") {
         Some(path) => Some(PathBuf::from(path)),
-        None => home_file("providers.json"),
+        None => paths::home_file(".config/light/providers.json"),
     }
 }
 
 pub fn state_path() -> Option<PathBuf> {
-    home_file("state.json")
-}
-
-fn home_file(name: &str) -> Option<PathBuf> {
-    env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/light").join(name))
+    paths::home_file(".config/light/state.json")
 }
 
 pub fn load_providers(path: &Path) -> Result<Vec<ProviderConfig>, String> {
@@ -120,13 +117,10 @@ pub fn save_state(path: &Path, provider: &str, model: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::testing::temp_dir;
 
     fn temp_file(name: &str, content: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = env::temp_dir().join(format!("light-providers-{name}-{nanos}"));
+        let dir = temp_dir(name);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("providers.json");
         fs::write(&path, content).unwrap();
@@ -149,7 +143,7 @@ mod tests {
 
     #[test]
     fn missing_file_means_no_providers() {
-        let path = env::temp_dir().join("light-providers-no-existe/providers.json");
+        let path = temp_dir("providers-no-existe").join("providers.json");
         assert!(load_providers(&path).unwrap().is_empty());
     }
 

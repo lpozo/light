@@ -1,11 +1,11 @@
-use std::env;
+use crate::paths;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn default_path() -> Option<PathBuf> {
-    env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/light/memory.md"))
+    paths::home_file(".config/light/memory.md")
 }
 
 pub fn load(path: &Path) -> io::Result<Vec<String>> {
@@ -69,16 +69,10 @@ fn write(path: &Path, facts: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::testing::temp_dir;
 
     fn temp_file(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        env::temp_dir()
-            .join(format!("light-memory-{name}-{nanos}"))
-            .join("memory.md")
+        temp_dir(name).join("memory.md")
     }
 
     #[test]

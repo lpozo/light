@@ -1,3 +1,4 @@
+use crate::paths;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -33,8 +34,8 @@ pub struct ServerConfig {
 pub fn load_config() -> Result<BTreeMap<String, ServerConfig>, Box<dyn Error>> {
     let path = match env::var_os("LIGHT_MCP_CONFIG") {
         Some(path) => PathBuf::from(path),
-        None => match env::var_os("HOME") {
-            Some(home) => PathBuf::from(home).join(".config/light/mcp.json"),
+        None => match paths::home_file(".config/light/mcp.json") {
+            Some(path) => path,
             None => return Ok(BTreeMap::new()),
         },
     };

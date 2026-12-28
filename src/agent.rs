@@ -1,7 +1,9 @@
 use crate::budget::Budget;
 use crate::client::Client;
-use crate::context::Context;
-use crate::conversation::{self, Event, Message};
+use crate::context::{Context, SUMMARY_PREFIX};
+use crate::conversation::{self, Message};
+use crate::error::Cancelled;
+use crate::journal::Event;
 use crate::mcp::Mcp;
 use crate::memory;
 use crate::models;
@@ -13,7 +15,6 @@ use crate::ui::Ui;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,17 +55,6 @@ what the user stated or clearly confirmed. Skip one-off requests, temporary stat
 such as passwords, keys or health details, unless the user explicitly asked you to remember it. Do not repeat \
 facts already in your memory. Write each fact as one short sentence in the user's language, one per line, \
 prefixed with \"- \". If there is nothing worth remembering, reply with exactly NONE. Reply only with the list.";
-
-#[derive(Debug)]
-pub struct Cancelled;
-
-impl fmt::Display for Cancelled {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "turno cancelado")
-    }
-}
-
-impl Error for Cancelled {}
 
 pub struct Agent {
     client: Client,
@@ -405,7 +395,7 @@ they help; do not recite them unless they are relevant.\n",
             return Err("el modelo no devolvió un resumen".into());
         }
         self.context
-            .replace_with(format!("[Summary of earlier context]\n{summary}"));
+            .replace_with(format!("{SUMMARY_PREFIX}{summary}"));
         self.save()?;
         Ok(summary)
     }
@@ -480,9 +470,8 @@ they help; do not recite them unless they are relevant.\n",
             last["content"] = json!(format!("{content}\n\n[budget] {budget}"));
         }
 
-        let mut state = self.context.describe();
-        state["budget"] = json!(budget);
-        self.session.write_state(&state)?;
+        self.session
+            .write_state(self.context.describe(), budget.clone())?;
 
         let reply = self
             .client
