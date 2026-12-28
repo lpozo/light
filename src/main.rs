@@ -5,6 +5,7 @@ mod commands;
 mod context;
 mod conversation;
 mod ctx;
+mod dispatch;
 mod error;
 mod journal;
 mod markdown;
@@ -26,13 +27,13 @@ mod testing;
 
 use agent::Agent;
 use commands::Command;
+use dispatch::{Action, Input};
 use session::Session;
-use skills::Expanded;
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::io::{self, Write};
-use ui::PlainUi;
+use ui::{PlainUi, Reply};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -151,105 +152,45 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
         if line.is_empty() {
             continue;
         }
-        if line == "/exit" {
-            break;
-        }
 
-        let message = match skills::expand(line, &info.skills, agent.skills_scope()) {
-            Some(Expanded::List(text)) => {
-                println!("{text}\n");
-                continue;
-            }
-            Some(Expanded::Error(text)) => {
-                eprintln!("{text}\n");
-                continue;
-            }
-            Some(Expanded::Enable(scope)) => {
-                agent.set_skills(scope);
-                println!("Skills para el modelo: {}.\n", scope.label());
-                continue;
-            }
-            Some(Expanded::Turn(message)) => message,
-            None => match commands::parse(line) {
-                Some(Command::Exit) => break,
-                Some(Command::Clear) => {
-                    agent.clear().unwrap_or_else(|err| {
-                        eprintln!("No se pudo guardar la conversación: {err}")
-                    });
-                    println!("Conversación borrada.\n");
-                    continue;
-                }
-                Some(Command::New) => {
-                    let dir = agent.new_conversation()?;
-                    println!("Nueva conversación · sesión: {dir}\n");
-                    continue;
-                }
-                Some(Command::Resume(reference)) if reference.is_empty() => {
-                    println!("{}\n", agent.list_conversations());
-                    continue;
-                }
-                Some(Command::Resume(reference)) => {
-                    match agent.resume(&reference) {
-                        Ok(history) => {
-                            for message in history {
-                                print_message(message);
-                            }
-                            println!("\nConversación retomada.\n");
-                        }
-                        Err(err) => eprintln!("Error: {err}\n"),
+        match dispatch::route(line, &info.skills, agent.skills_scope()) {
+            Input::Notice(reply) => print_reply(reply, &agent),
+            Input::Act(action) => {
+                match &action {
+                    Action::Turn { .. } => println!(),
+                    Action::Command(Command::Compact) => {
+                        println!("Compactando la conversación…")
                     }
-                    continue;
-                }
-                Some(Command::Compact) => {
-                    println!("Compactando la conversación…");
-                    match agent.compact(&mut ui) {
-                        Ok(_) => println!("\n[{}]\n", agent.budget()),
-                        Err(err) => eprintln!("\nError: {err}"),
+                    Action::Command(Command::MemorySuggest) => {
+                        println!("Buscando recuerdos en la conversación…")
                     }
-                    continue;
+                    _ => {}
                 }
-                Some(Command::Help) => {
-                    println!(
-                        "Comandos: /new, /resume, /compact, /model, /memory, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
-                    );
-                    continue;
+                let reply = dispatch::run(&mut agent, action, &mut ui);
+                if matches!(reply, Reply::Quit) {
+                    break;
                 }
-                Some(Command::Provider) => {
-                    println!(
-                        "Los proveedores se añaden desde la TUI con /provider. Archivo: {}\n",
-                        info.providers_path
-                    );
-                    continue;
-                }
-                Some(Command::Model(args)) => {
-                    println!("{}\n", agent.model_command(&args));
-                    continue;
-                }
-                Some(Command::Memory(args)) => {
-                    println!("{}\n", agent.memory_command(&args));
-                    continue;
-                }
-                Some(Command::MemorySuggest) => {
-                    println!("Buscando recuerdos en la conversación…");
-                    match agent.memory_suggest() {
-                        Ok(text) => println!("{text}\n"),
-                        Err(err) => eprintln!("Error: {err}\n"),
-                    }
-                    continue;
-                }
-                Some(Command::Unknown(other)) => {
-                    eprintln!("Comando desconocido: {other}. Prueba /help.\n");
-                    continue;
-                }
-                None => line.to_string(),
-            },
-        };
-
-        println!();
-        match agent.turn(&message, &mut ui) {
-            Ok(_) => println!("\n[{}]\n", agent.budget()),
-            Err(err) => eprintln!("\nError: {err}"),
+                print_reply(reply, &agent);
+            }
         }
     }
     Ok(())
+}
+
+fn print_reply(reply: Reply, agent: &Agent) {
+    match reply {
+        Reply::Text(_) => println!("\n[{}]\n", agent.budget()),
+        Reply::Info(text) => println!("{text}\n"),
+        Reply::Error(text) => eprintln!("Error: {text}\n"),
+        Reply::Cancelled => eprintln!("\nError: turno cancelado"),
+        Reply::Catalog(catalog) => println!("{}\n", models::listing(&catalog)),
+        Reply::Started(dir) => println!("Nueva conversación · sesión: {dir}\n"),
+        Reply::Resumed(history) => {
+            for message in history {
+                print_message(message);
+            }
+            println!("\nConversación retomada.\n");
+        }
+        Reply::Quit => {}
+    }
 }

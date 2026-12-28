@@ -2,13 +2,13 @@ use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::commands::{self, Command};
 use crate::conversation::Message;
-use crate::error::Cancelled;
+use crate::dispatch::{self, Action, Input};
 use crate::markdown;
 use crate::models::{Catalog, Choice};
 use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
-use crate::providers::{self, ProviderConfig};
-use crate::skills::{self, Expanded, Scope, Skill};
-use crate::ui::{ChannelUi, Outcome, UiMsg};
+use crate::providers;
+use crate::skills::{Scope, Skill};
+use crate::ui::{ChannelUi, Reply, UiMsg};
 use ratatui::backend::{Backend, ClearType};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -21,7 +21,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
 use std::cell::Cell;
-use std::error::Error;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -36,7 +35,7 @@ const VIEWPORT_HEIGHT: u16 = 14;
 const FLUSH_ROWS: usize = 256;
 const MAX_COMPOSER_ROWS: usize = 6;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const HELP: &str = "Atajos:
+const SHORTCUTS: &str = "Atajos:
   Enter                enviar el mensaje
   Alt+Enter o Ctrl+J   nueva línea
   ↑ / ↓                historial (con una sola línea)
@@ -48,23 +47,7 @@ const HELP: &str = "Atajos:
   Esc                  cancela el turno en curso
   Ctrl+O               expandir o contraer salidas de herramientas
   Ctrl+L               limpiar la pantalla
-  Ctrl+C               salir
-Comandos:
-  /new              conversación nueva: sesión nueva, presupuesto a cero
-  /resume [número]  lista las conversaciones guardadas o retoma una
-  /memory [list|add <texto>|del <número>]  recuerdos sobre ti, en cada turno
-  /memory suggest                  propone recuerdos desde esta conversación
-  /memory accept <números>         guarda las sugerencias que elijas
-  /compact          resume la conversación para liberar contexto
-  /model [proveedor] [modelo]  lista los modelos o cambia de modelo
-  /provider         añade un proveedor (se guarda en providers.json)
-  /clear            borra la pantalla y el contexto del modelo
-  /skills           lista los skills y si el modelo los usa
-  /skills on [global|local|all]  activa skills para el modelo (por defecto, todos)
-  /skills off       desactiva los skills para el modelo
-  /skill <nombre>   usa un skill, con una tarea opcional
-  /help             muestra esta ayuda
-  /exit             sale";
+  Ctrl+C               salir";
 
 pub struct Info {
     pub model: String,
@@ -77,21 +60,6 @@ pub struct Info {
     pub has_providers: bool,
     pub providers_path: String,
     pub inline: bool,
-}
-
-enum Request {
-    ModelCatalog,
-    SelectModel { provider: String, model: String },
-    Turn(String),
-    Clear,
-    New,
-    Resume(String),
-    Memory(String),
-    MemorySuggest,
-    Compact,
-    Model(String),
-    SetSkills(Scope),
-    AddProvider(ProviderConfig),
 }
 
 enum Kind {
@@ -132,13 +100,13 @@ struct Picker {
 
 impl Picker {
     fn new(catalog: Catalog) -> Self {
-        let cursor = catalog
-            .choices
+        let choices = catalog.choices();
+        let cursor = choices
             .iter()
             .position(|choice| *choice == catalog.active)
             .unwrap_or(0);
         Self {
-            choices: catalog.choices,
+            choices,
             active: catalog.active,
             filter: String::new(),
             cursor,
@@ -213,7 +181,7 @@ pub struct App {
     provider_form: Option<ProviderForm>,
     budget: Budget,
     info: Info,
-    requests: Sender<Request>,
+    requests: Sender<Action>,
     events: Receiver<UiMsg>,
     should_quit: bool,
 }
@@ -255,161 +223,22 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     result
 }
 
-fn outcome_of(result: Result<String, Box<dyn Error>>) -> Outcome {
-    match result {
-        Ok(text) => Outcome::Text(text),
-        Err(err) if err.is::<Cancelled>() => Outcome::Cancelled,
-        Err(err) => Outcome::Failed(err.to_string()),
-    }
-}
-
 fn spawn_worker(
     mut agent: Agent,
-    requests: Receiver<Request>,
+    requests: Receiver<Action>,
     events: Sender<UiMsg>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        for request in requests {
-            match request {
-                Request::Clear => {
-                    if let Err(err) = agent.clear() {
-                        let text = format!("No se pudo guardar la conversación: {err}");
-                        if events.send(UiMsg::Info(text)).is_err() {
-                            break;
-                        }
-                    }
-                }
-                Request::SetSkills(on) => agent.set_skills(on),
-                Request::ModelCatalog => {
-                    let message = if agent.has_providers() {
-                        UiMsg::Catalog(agent.catalog())
-                    } else {
-                        UiMsg::Info(providers::NO_PROVIDERS.to_string())
-                    };
-                    if events.send(message).is_err() {
-                        break;
-                    }
-                }
-                Request::AddProvider(config) => {
-                    let message = match agent.add_provider(config) {
-                        Ok(text) => UiMsg::Info(text),
-                        Err(err) => UiMsg::Done {
-                            outcome: Outcome::Failed(err),
-                            budget: agent.budget(),
-                        },
-                    };
-                    if events.send(message).is_err() {
-                        break;
-                    }
-                    if events
-                        .send(UiMsg::Model(agent.model().to_string()))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Request::SelectModel { provider, model } => {
-                    if events
-                        .send(UiMsg::Info(agent.select_model(&provider, &model)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if events
-                        .send(UiMsg::Model(agent.model().to_string()))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Request::Model(args) => {
-                    if events
-                        .send(UiMsg::Info(agent.model_command(&args)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if events
-                        .send(UiMsg::Model(agent.model().to_string()))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Request::MemorySuggest => {
-                    let result = agent.memory_suggest();
-                    let done = UiMsg::Done {
-                        outcome: outcome_of(result),
-                        budget: agent.budget(),
-                    };
-                    if events.send(done).is_err() {
-                        break;
-                    }
-                }
-                Request::Memory(args) => {
-                    if events
-                        .send(UiMsg::Info(agent.memory_command(&args)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Request::Resume(reference) => {
-                    let message = if reference.is_empty() {
-                        UiMsg::Info(agent.list_conversations())
-                    } else {
-                        match agent.resume(&reference) {
-                            Ok(history) => UiMsg::Resumed {
-                                budget: agent.budget(),
-                                history,
-                            },
-                            Err(err) => UiMsg::Done {
-                                outcome: Outcome::Failed(err.to_string()),
-                                budget: agent.budget(),
-                            },
-                        }
-                    };
-                    if events.send(message).is_err() {
-                        break;
-                    }
-                }
-                Request::New => {
-                    let message = match agent.new_conversation() {
-                        Ok(session_dir) => UiMsg::Reset {
-                            budget: agent.budget(),
-                            session_dir,
-                        },
-                        Err(err) => UiMsg::Done {
-                            outcome: Outcome::Failed(format!("No se pudo crear la sesión: {err}")),
-                            budget: agent.budget(),
-                        },
-                    };
-                    if events.send(message).is_err() {
-                        break;
-                    }
-                }
-                Request::Turn(input) => {
-                    let mut ui = ChannelUi(events.clone());
-                    let result = agent.turn(&input, &mut ui);
-                    let done = UiMsg::Done {
-                        outcome: outcome_of(result),
-                        budget: agent.budget(),
-                    };
-                    if events.send(done).is_err() {
-                        break;
-                    }
-                }
-                Request::Compact => {
-                    let mut ui = ChannelUi(events.clone());
-                    let result = agent.compact(&mut ui);
-                    let done = UiMsg::Done {
-                        outcome: outcome_of(result),
-                        budget: agent.budget(),
-                    };
-                    if events.send(done).is_err() {
-                        break;
-                    }
-                }
+        for action in requests {
+            let mut ui = ChannelUi(events.clone());
+            let reply = dispatch::run(&mut agent, action, &mut ui);
+            let message = UiMsg::Finished {
+                reply,
+                budget: agent.budget(),
+                model: agent.has_providers().then(|| agent.model().to_string()),
+            };
+            if events.send(message).is_err() {
+                break;
             }
         }
     })
@@ -424,7 +253,7 @@ fn finish(app: App, cancel: &AtomicBool, worker: thread::JoinHandle<()>) {
 impl App {
     fn new(
         info: Info,
-        requests: Sender<Request>,
+        requests: Sender<Action>,
         events: Receiver<UiMsg>,
         cancel: Arc<AtomicBool>,
     ) -> Self {
@@ -540,60 +369,69 @@ impl App {
                     }
                 }
                 UiMsg::Approval { label, reply } => self.approval = Some(Approval { label, reply }),
-                UiMsg::Info(text) => self.push(Kind::Info, text),
-                UiMsg::Catalog(catalog) => {
-                    for note in &catalog.notes {
-                        self.push(Kind::Error, note.as_str());
-                    }
-                    if catalog.choices.is_empty() {
-                        self.push(Kind::Error, "No hay modelos disponibles.");
-                    } else {
-                        self.picker = Some(Picker::new(catalog));
-                    }
-                }
-                UiMsg::Model(model) => self.info.model = model,
-                UiMsg::Reset {
+                UiMsg::Finished {
+                    reply,
                     budget,
-                    session_dir,
+                    model,
                 } => {
-                    self.budget = budget;
-                    self.push(
-                        Kind::Info,
-                        format!("Nueva conversación · sesión: {session_dir}"),
-                    );
-                }
-                UiMsg::Resumed { budget, history } => {
-                    self.clear_screen();
-                    self.budget = budget;
-                    self.push_history(history);
-                    self.push(Kind::Info, "Conversación retomada.");
-                }
-                UiMsg::Done { outcome, budget } => {
                     self.busy = false;
                     self.cancelling = false;
                     self.budget = budget;
-                    match outcome {
-                        Outcome::Text(text) => match self.entries.last_mut() {
-                            Some(Entry {
-                                kind: Kind::Streaming,
-                                text: streamed,
-                            }) => {
-                                *streamed = text;
-                                self.finish_streaming();
-                            }
-                            _ => self.push(Kind::Assistant, text),
-                        },
-                        Outcome::Cancelled => {
-                            self.finish_streaming();
-                            self.push(Kind::Info, "Turno cancelado.");
-                        }
-                        Outcome::Failed(err) => {
-                            self.finish_streaming();
-                            self.push(Kind::Error, err);
-                        }
+                    if let Some(model) = model {
+                        self.info.model = model;
                     }
+                    self.show(reply);
                 }
             }
+        }
+    }
+
+    fn show(&mut self, reply: Reply) {
+        match reply {
+            Reply::Text(text) => match self.entries.last_mut() {
+                Some(Entry {
+                    kind: Kind::Streaming,
+                    text: streamed,
+                }) => {
+                    *streamed = text;
+                    self.finish_streaming();
+                }
+                _ => self.push(Kind::Assistant, text),
+            },
+            Reply::Info(text) => self.push(Kind::Info, text),
+            Reply::Error(err) => {
+                self.finish_streaming();
+                self.push(Kind::Error, err);
+            }
+            Reply::Cancelled => {
+                self.finish_streaming();
+                self.push(Kind::Info, "Turno cancelado.");
+            }
+            Reply::Catalog(catalog) => {
+                for provider in &catalog.providers {
+                    if let Err(err) = &provider.models {
+                        self.push(
+                            Kind::Error,
+                            format!("{} no disponible: {err}", provider.name),
+                        );
+                    }
+                }
+                if catalog.choices().is_empty() {
+                    self.push(Kind::Error, "No hay modelos disponibles.");
+                } else {
+                    self.picker = Some(Picker::new(catalog));
+                }
+            }
+            Reply::Started(session_dir) => self.push(
+                Kind::Info,
+                format!("Nueva conversación · sesión: {session_dir}"),
+            ),
+            Reply::Resumed(history) => {
+                self.clear_screen();
+                self.push_history(history);
+                self.push(Kind::Info, "Conversación retomada.");
+            }
+            Reply::Quit => self.should_quit = true,
         }
     }
 
@@ -884,68 +722,61 @@ impl App {
         }
         self.set_composer("");
         self.history_pos = None;
-        let message = match skills::expand(&text, &self.info.skills, self.skills_scope) {
-            Some(Expanded::List(list)) => {
-                self.push(Kind::Info, list);
-                return;
-            }
-            Some(Expanded::Enable(scope)) => {
+        match dispatch::route(&text, &self.info.skills, self.skills_scope) {
+            Input::Notice(reply) => self.show(reply),
+            Input::Act(Action::Skills(scope)) => {
                 self.skills_scope = scope;
-                let _ = self.requests.send(Request::SetSkills(scope));
-                self.push(
-                    Kind::Info,
-                    format!("Skills para el modelo: {}.", scope.label()),
-                );
-                return;
+                self.send(Action::Skills(scope));
             }
-            Some(Expanded::Error(err)) => {
-                self.push(Kind::Error, err);
-                return;
+            Input::Act(Action::Turn { text, message }) => {
+                self.history.push(text.clone());
+                self.push(Kind::User, text.clone());
+                self.scroll = 0;
+                self.busy = true;
+                self.cancel.store(false, Ordering::SeqCst);
+                self.send(Action::Turn { text, message });
             }
-            Some(Expanded::Turn(message)) => message,
-            None if text.starts_with('/') => {
-                self.command(&text);
-                return;
-            }
-            None => text.clone(),
-        };
-        self.history.push(text.clone());
-        self.push(Kind::User, text);
-        self.scroll = 0;
-        self.busy = true;
-        self.cancel.store(false, Ordering::SeqCst);
-        let _ = self.requests.send(Request::Turn(message));
+            Input::Act(Action::Command(command)) => self.command(command),
+            Input::Act(action) => self.send(action),
+        }
     }
 
-    fn command(&mut self, text: &str) {
-        match commands::parse(text) {
-            Some(Command::Exit) => self.should_quit = true,
-            Some(Command::Clear) => {
+    fn send(&self, action: Action) {
+        let _ = self.requests.send(action);
+    }
+
+    fn start_work(&mut self, notice: &str, command: Command) {
+        self.busy = true;
+        self.cancel.store(false, Ordering::SeqCst);
+        self.push(Kind::Info, notice);
+        self.send(Action::Command(command));
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Exit => self.should_quit = true,
+            Command::Clear => {
                 self.clear_screen();
-                let _ = self.requests.send(Request::Clear);
-                self.push(Kind::Info, "Conversación borrada.");
+                self.send(Action::Command(Command::Clear));
             }
-            Some(Command::New) => {
+            Command::New => {
                 self.clear_screen();
-                let _ = self.requests.send(Request::New);
+                self.send(Action::Command(Command::New));
             }
-            Some(Command::Resume(reference)) => {
+            Command::Resume(reference) => {
                 if self.busy {
                     self.push(
                         Kind::Info,
                         "Espera a que termine el turno para retomar una conversación.",
                     );
                 } else {
-                    let _ = self.requests.send(Request::Resume(reference));
+                    self.send(Action::Command(Command::Resume(reference)));
                 }
             }
-            Some(Command::Compact) => {
-                self.busy = true;
-                self.cancel.store(false, Ordering::SeqCst);
-                self.push(Kind::Info, "Compactando la conversación…");
-                let _ = self.requests.send(Request::Compact);
+            Command::Compact => {
+                self.start_work("Compactando la conversación…", Command::Compact);
             }
-            Some(Command::Provider) => {
+            Command::Provider => {
                 if self.busy {
                     self.push(
                         Kind::Info,
@@ -955,34 +786,24 @@ impl App {
                     self.provider_form = Some(self.open_provider_form());
                 }
             }
-            Some(Command::Help) => self.push(Kind::Info, HELP),
-            Some(Command::Model(args)) if args.is_empty() => {
-                let _ = self.requests.send(Request::ModelCatalog);
-            }
-            Some(Command::Model(args)) => {
-                let _ = self.requests.send(Request::Model(args));
-            }
-            Some(Command::Memory(args)) => {
-                let _ = self.requests.send(Request::Memory(args));
-            }
-            Some(Command::MemorySuggest) => {
+            Command::Help => self.push(
+                Kind::Info,
+                format!("{SHORTCUTS}\n{}", commands::help_text()),
+            ),
+            Command::MemorySuggest => {
                 if self.busy {
                     self.push(
                         Kind::Info,
                         "Espera a que termine el turno para pedir sugerencias.",
                     );
                 } else {
-                    self.busy = true;
-                    self.cancel.store(false, Ordering::SeqCst);
-                    self.push(Kind::Info, "Buscando recuerdos en la conversación…");
-                    let _ = self.requests.send(Request::MemorySuggest);
+                    self.start_work(
+                        "Buscando recuerdos en la conversación…",
+                        Command::MemorySuggest,
+                    );
                 }
             }
-            Some(Command::Unknown(other)) => self.push(
-                Kind::Error,
-                format!("Comando desconocido: {other}. Prueba /help."),
-            ),
-            None => {}
+            other => self.send(Action::Command(other)),
         }
     }
 
@@ -1155,7 +976,7 @@ impl App {
             KeyCode::Enter if form.is_last() => match form.config() {
                 Ok(config) => {
                     self.provider_form = None;
-                    let _ = self.requests.send(Request::AddProvider(config));
+                    self.send(Action::AddProvider(config));
                 }
                 Err(err) => form.error = Some(err),
             },
@@ -1174,7 +995,7 @@ impl App {
                 let choice = self.picker.as_ref().and_then(Picker::selected);
                 self.picker = None;
                 if let Some(choice) = choice {
-                    let _ = self.requests.send(Request::SelectModel {
+                    self.send(Action::SelectModel {
                         provider: choice.provider,
                         model: choice.model,
                     });
@@ -1609,6 +1430,7 @@ fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ProviderModels;
     use ratatui::crossterm::event::MouseEvent;
     use std::env;
     use std::fs;
@@ -1620,12 +1442,19 @@ mod tests {
             model: model.to_string(),
         };
         let catalog = Catalog {
-            choices: vec![
-                choice("ollama", "qwen3.5:latest"),
-                choice("openrouter", "anthropic/haiku"),
-                choice("openrouter", "anthropic/sonnet"),
+            providers: vec![
+                ProviderModels {
+                    name: "ollama".to_string(),
+                    models: Ok(vec!["qwen3.5:latest".to_string()]),
+                },
+                ProviderModels {
+                    name: "openrouter".to_string(),
+                    models: Ok(vec![
+                        "anthropic/haiku".to_string(),
+                        "anthropic/sonnet".to_string(),
+                    ]),
+                },
             ],
-            notes: Vec::new(),
             active: choice("ollama", "qwen3.5:latest"),
         };
         let mut picker = Picker::new(catalog);
@@ -1659,11 +1488,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    fn app() -> (App, Receiver<Request>, Sender<UiMsg>) {
+    fn app() -> (App, Receiver<Action>, Sender<UiMsg>) {
         app_with(true)
     }
 
-    fn app_with(has_providers: bool) -> (App, Receiver<Request>, Sender<UiMsg>) {
+    fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
         let (requests_tx, requests_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
         let info = Info {
@@ -1704,7 +1533,7 @@ mod tests {
         type_text(&mut app, "mundo");
         press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
         match requests.try_recv() {
-            Ok(Request::Turn(text)) => assert_eq!(text, "hola\nmundo"),
+            Ok(Action::Turn { message, .. }) => assert_eq!(message, "hola\nmundo"),
             _ => panic!("expected a turn request"),
         }
         assert!(app.busy);
@@ -1779,7 +1608,7 @@ mod tests {
         press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
         assert!(app.provider_form.is_none());
         match requests.try_recv() {
-            Ok(Request::AddProvider(config)) => {
+            Ok(Action::AddProvider(config)) => {
                 assert_eq!(config.name, "ollama");
                 assert_eq!(config.model, "qwen3.5:latest");
                 assert_eq!(config.api_key_env, None);

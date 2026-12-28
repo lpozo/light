@@ -18,20 +18,40 @@ const CATALOG: &[(&str, &str)] = &[
         "/new",
         "conversación nueva: sesión nueva, presupuesto a cero",
     ),
-    ("/resume", "lista las conversaciones guardadas o retoma una"),
+    (
+        "/resume",
+        "lista las conversaciones guardadas o retoma una (/resume <número>)",
+    ),
     ("/compact", "resume la conversación para liberar contexto"),
-    ("/model", "lista los modelos o cambia de modelo"),
+    (
+        "/model",
+        "lista los modelos o cambia de modelo (/model [proveedor] [modelo])",
+    ),
     (
         "/memory",
-        "lista, añade, borra o sugiere recuerdos sobre ti",
+        "recuerdos sobre ti: list, add <texto>, del <número>, suggest, accept <números>",
     ),
     ("/provider", "añade un proveedor"),
     ("/clear", "borra la pantalla y el contexto del modelo"),
-    ("/skills", "lista los skills y si el modelo los usa"),
-    ("/skill", "usa un skill, con una tarea opcional"),
+    (
+        "/skills",
+        "lista los skills y si el modelo los usa (/skills on|off)",
+    ),
+    (
+        "/skill",
+        "usa un skill, con una tarea opcional (/skill <nombre> [tarea])",
+    ),
     ("/help", "muestra la ayuda"),
     ("/exit", "sale"),
 ];
+
+pub fn help_text() -> String {
+    let mut text = String::from("Comandos:");
+    for (name, description) in CATALOG {
+        text.push_str(&format!("\n  {name:<10} {description}"));
+    }
+    text
+}
 
 pub fn completions(input: &str) -> Vec<(&'static str, &'static str)> {
     if !input.starts_with('/') || input.contains(char::is_whitespace) {
@@ -147,6 +167,14 @@ mod tests {
         assert!(names("/x").is_empty());
         assert!(names("hola").is_empty());
         assert!(names("/mo dels").is_empty());
+    }
+
+    #[test]
+    fn help_lists_every_catalog_command() {
+        let help = help_text();
+        for (name, _) in CATALOG {
+            assert!(help.contains(name));
+        }
     }
 
     #[test]

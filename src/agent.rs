@@ -1,7 +1,7 @@
 use crate::budget::Budget;
 use crate::client::{ChatModel, Client};
 use crate::context::{Context, SUMMARY_PREFIX};
-use crate::conversation::{self, Message, Store};
+use crate::conversation::{self, Message, Store, Summary};
 use crate::error::Cancelled;
 use crate::journal::Event;
 use crate::mcp::Mcp;
@@ -13,7 +13,6 @@ use crate::skills::{self, Scope, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
@@ -42,7 +41,6 @@ Ask before anything destructive (deleting, overwriting, sending data, pushing co
 is done, reply to the user without calling a tool.";
 
 const MAX_STEPS: usize = 30;
-const LIST_LIMIT: usize = 10;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const COMPACT_PROMPT: &str = "Summarize the conversation so far so that work can continue later without \
 losing anything important. Keep every fact the user stated about themselves or their project (names, \
@@ -147,75 +145,18 @@ impl<M: ChatModel> Agent<M> {
         prompt
     }
 
-    pub fn memory_command(&mut self, args: &str) -> String {
-        const USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
-/memory suggest · /memory accept <números>";
-        if self.memory.path().is_none() {
-            return "No se guarda la memoria.".to_string();
-        }
-        let (action, rest) = args.split_once(' ').unwrap_or((args, ""));
-        let rest = rest.trim();
-        let result = match action {
-            "" | "list" => {
-                if let Err(err) = self.memory.reload() {
-                    return format!("Error: {err}");
-                }
-                return list_memory(&self.memory);
-            }
-            "add" => self
-                .memory
-                .remember(rest)
-                .map(|()| "Recuerdo añadido.".to_string()),
-            "del" => match rest.parse::<usize>() {
-                Ok(number) => self
-                    .memory
-                    .forget(number)
-                    .map(|removed| format!("Recuerdo {number} borrado: {removed}")),
-                Err(_) => return USAGE.to_string(),
-            },
-            "accept" => return self.accept_suggestions(rest),
-            _ => return USAGE.to_string(),
-        };
-        result.unwrap_or_else(|err| format!("Error: {err}"))
+    pub fn memory(&self) -> &Memory {
+        &self.memory
     }
 
-    fn accept_suggestions(&mut self, args: &str) -> String {
-        if self.memory.suggestions().is_empty() {
-            return "No hay sugerencias pendientes. Usa /memory suggest primero.".to_string();
-        }
-        let count = self.memory.suggestions().len();
-        let mut chosen = BTreeSet::new();
-        for word in args.split_whitespace() {
-            match word.parse::<usize>() {
-                Ok(number) if (1..=count).contains(&number) => {
-                    chosen.insert(number);
-                }
-                _ => {
-                    return format!("No hay ninguna sugerencia «{word}». Elige entre 1 y {count}.");
-                }
-            }
-        }
-        if chosen.is_empty() {
-            return "Indica los números de las sugerencias a guardar, por ejemplo: /memory accept 1 3."
-                .to_string();
-        }
-        let facts: Vec<String> = chosen
-            .iter()
-            .map(|number| self.memory.suggestions()[number - 1].clone())
-            .collect();
-        match self.memory.accept(&facts) {
-            Ok(()) => format!("{} recuerdo(s) añadido(s).", facts.len()),
-            Err(err) => format!("Error: {err}"),
-        }
+    pub fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.memory
     }
 
-    pub fn memory_suggest(&mut self) -> Result<String, Box<dyn Error>> {
-        if self.memory.path().is_none() {
-            return Ok("No se guarda la memoria.".to_string());
-        }
+    pub fn suggest_memories(&mut self) -> Result<Option<Vec<String>>, Box<dyn Error>> {
         self.apply_queued_ops();
         if self.context.is_empty() {
-            return Ok("No hay conversación de la que extraer recuerdos.".to_string());
+            return Ok(None);
         }
         self.reload_memory()?;
         let mut messages = vec![json!({ "role": "system", "content": self.prompt() })];
@@ -227,21 +168,10 @@ impl<M: ChatModel> Agent<M> {
             .chat(&messages, &[], &self.cancel, &mut |_: &str| {})?;
         self.spend += reply.cost;
         let text = strip_reasoning(reply.message["content"].as_str().unwrap_or_default());
-        self.memory.set_suggestions(parse_suggestions(text));
+        let suggestions = parse_suggestions(text);
+        self.memory.set_suggestions(suggestions.clone());
         self.save()?;
-        if self.memory.suggestions().is_empty() {
-            return Ok("No he encontrado nada que valga la pena recordar.".to_string());
-        }
-        let mut lines =
-            vec!["Recuerdos sugeridos (elige con /memory accept <números>):".to_string()];
-        lines.extend(
-            self.memory
-                .suggestions()
-                .iter()
-                .enumerate()
-                .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1)),
-        );
-        Ok(lines.join("\n"))
+        Ok(Some(suggestions))
     }
 
     pub fn set_store(&mut self, dir: Option<PathBuf>) {
@@ -283,27 +213,8 @@ impl<M: ChatModel> Agent<M> {
         Ok(self.session.dir().display().to_string())
     }
 
-    pub fn list_conversations(&self) -> String {
-        if self.store.dir().is_none() {
-            return "No se guardan conversaciones.".to_string();
-        }
-        match self.store.list() {
-            Ok(summaries) if summaries.is_empty() => "No hay conversaciones guardadas.".to_string(),
-            Ok(summaries) => {
-                let mut text =
-                    String::from("Conversaciones guardadas (/resume <número> para retomar una):");
-                for (index, summary) in summaries.iter().take(LIST_LIMIT).enumerate() {
-                    text.push_str(&format!(
-                        "\n  {:>2}  {:<16} {}",
-                        index + 1,
-                        conversation::age(summary.modified),
-                        summary.preview
-                    ));
-                }
-                text
-            }
-            Err(err) => format!("No se pudo leer el directorio de conversaciones: {err}"),
-        }
+    pub fn conversations(&self) -> Option<io::Result<Vec<Summary>>> {
+        self.store.dir().map(|_| self.store.list())
     }
 
     pub fn resume(&mut self, reference: &str) -> Result<Vec<Message>, Box<dyn Error>> {
@@ -346,10 +257,10 @@ impl<M: ChatModel> Agent<M> {
         }
     }
 
-    pub fn compact(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
+    pub fn compact(&mut self, ui: &mut dyn Ui) -> Result<Option<String>, Box<dyn Error>> {
         self.apply_queued_ops();
         if self.context.is_empty() {
-            return Ok("No hay conversación que compactar.".to_string());
+            return Ok(None);
         }
         let mut messages = vec![json!({ "role": "system", "content": self.prompt() })];
         messages.extend(self.context.messages());
@@ -369,7 +280,7 @@ impl<M: ChatModel> Agent<M> {
         self.context
             .replace_with(format!("{SUMMARY_PREFIX}{summary}"));
         self.save()?;
-        Ok(summary)
+        Ok(Some(summary))
     }
 
     pub fn turn(&mut self, input: &str, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
@@ -525,22 +436,6 @@ fn strip_marker(line: &str) -> &str {
     line
 }
 
-fn list_memory(memory: &Memory) -> String {
-    let facts = memory.facts();
-    if facts.is_empty() {
-        return "No hay recuerdos guardados. Añade uno con /memory add <texto>.".to_string();
-    }
-    let lines: Vec<String> = facts
-        .iter()
-        .enumerate()
-        .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1))
-        .collect();
-    format!(
-        "Recuerdos (se envían al modelo en cada turno):\n{}",
-        lines.join("\n")
-    )
-}
-
 fn strip_reasoning(text: &str) -> &str {
     let answer = text
         .rsplit_once("</think>")
@@ -586,7 +481,7 @@ mod tests {
         let session = Session::create().unwrap();
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         let summary = agent.compact(&mut PlainUi).unwrap();
-        assert_eq!(summary, "No hay conversación que compactar.");
+        assert!(summary.is_none());
     }
 
     #[test]
@@ -684,27 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn memory_command_manages_the_facts_sent_in_the_prompt() {
-        let dir = crate::testing::temp_dir("agent-memory");
-        let path = dir.join("memory.md");
-        let mut agent = stored_agent(&dir);
-        agent.set_memory_file(Some(path.clone()));
-        assert!(agent.memory_command("").contains("No hay recuerdos"));
-        agent.memory_command("add Me llamo Pepe");
-        agent.memory_command("add Trabajo en light");
-        agent.reload_memory().unwrap();
-        assert!(agent.prompt().contains("- Me llamo Pepe"));
-        assert!(agent.memory_command("list").contains("Trabajo en light"));
-        assert!(agent.memory_command("del 1").contains("Me llamo Pepe"));
-        agent.reload_memory().unwrap();
-        assert!(!agent.prompt().contains("Me llamo Pepe"));
-        assert!(agent.prompt().contains("- Trabajo en light"));
-        assert!(agent.memory_command("del 9").starts_with("Error"));
-        assert!(agent.memory_command("borra todo").starts_with("Uso"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn suggestions_are_parsed_from_the_reply() {
         assert_eq!(
             parse_suggestions(
@@ -718,44 +592,6 @@ mod tests {
             ]
         );
         assert!(parse_suggestions(" NONE ").is_empty());
-    }
-
-    #[test]
-    fn accept_adds_only_the_chosen_suggestions_and_clears_them() {
-        let dir = crate::testing::temp_dir("agent-accept");
-        let path = dir.join("memory.md");
-        let mut agent = stored_agent(&dir);
-        agent.set_memory_file(Some(path.clone()));
-        assert!(
-            agent
-                .memory_command("accept 1")
-                .contains("No hay sugerencias")
-        );
-        agent.memory.set_suggestions(vec![
-            "Me llamo Pepe".to_string(),
-            "Trabajo en light".to_string(),
-        ]);
-        assert!(agent.memory_command("accept 3").contains("«3»"));
-        assert_eq!(
-            agent.memory_command("accept 2 2"),
-            "1 recuerdo(s) añadido(s)."
-        );
-        assert_eq!(crate::memory::load(&path).unwrap(), ["Trabajo en light"]);
-        assert!(agent.memory.suggestions().is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn suggest_without_conversation_does_not_call_the_model() {
-        let dir = crate::testing::temp_dir("agent-suggest");
-        let mut agent = stored_agent(&dir);
-        agent.set_memory_file(Some(dir.join("memory.md")));
-        assert!(
-            agent
-                .memory_suggest()
-                .unwrap()
-                .contains("No hay conversación")
-        );
     }
 
     struct Scripted {

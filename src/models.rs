@@ -10,27 +10,41 @@ pub struct Choice {
     pub model: String,
 }
 
+pub struct ProviderModels {
+    pub name: String,
+    pub models: Result<Vec<String>, String>,
+}
+
 pub struct Catalog {
-    pub choices: Vec<Choice>,
-    pub notes: Vec<String>,
+    pub providers: Vec<ProviderModels>,
     pub active: Choice,
 }
 
-pub fn catalog(client: &Client) -> Catalog {
-    let mut choices = Vec::new();
-    let mut notes = Vec::new();
-    for name in client.provider_names() {
-        match client.models_of(name) {
-            Ok(models) => choices.extend(chat_models(models).into_iter().map(|model| Choice {
-                provider: name.to_string(),
-                model,
-            })),
-            Err(err) => notes.push(format!("{name} no disponible: {err}")),
-        }
+impl Catalog {
+    pub fn choices(&self) -> Vec<Choice> {
+        self.providers
+            .iter()
+            .flat_map(|provider| {
+                provider.models.iter().flatten().map(|model| Choice {
+                    provider: provider.name.clone(),
+                    model: model.clone(),
+                })
+            })
+            .collect()
     }
+}
+
+pub fn catalog(client: &Client) -> Catalog {
+    let providers = client
+        .provider_names()
+        .into_iter()
+        .map(|name| ProviderModels {
+            name: name.to_string(),
+            models: client.models_of(name).map(chat_models),
+        })
+        .collect();
     Catalog {
-        choices,
-        notes,
+        providers,
         active: Choice {
             provider: client.active_provider().unwrap_or_default().to_string(),
             model: client.model.clone(),
@@ -38,37 +52,22 @@ pub fn catalog(client: &Client) -> Catalog {
     }
 }
 
-pub fn command(client: &mut Client, args: &str) -> String {
-    if client.provider_names().is_empty() {
-        return providers::NO_PROVIDERS.to_string();
-    }
-    let words: Vec<&str> = args.split_whitespace().collect();
-    match words.as_slice() {
-        [] => listing(client),
-        [provider, model] => select(client, provider, model),
-        [text] => find(client, text),
-        _ => "Uso: /model [proveedor] [modelo]".to_string(),
-    }
-}
-
-fn listing(client: &Client) -> String {
-    let active = client.active_provider().unwrap_or_default();
-    let current = client.model.as_str();
+pub fn listing(catalog: &Catalog) -> String {
+    let active = &catalog.active;
     let mut out = String::new();
-    for name in client.provider_names() {
+    for provider in &catalog.providers {
         if !out.is_empty() {
             out.push('\n');
         }
-        if name == active {
-            out.push_str(&format!("{name} (activo)\n"));
+        if provider.name == active.provider {
+            out.push_str(&format!("{} (activo)\n", provider.name));
         } else {
-            out.push_str(&format!("{name}\n"));
+            out.push_str(&format!("{}\n", provider.name));
         }
-        match client.models_of(name) {
+        match &provider.models {
             Ok(models) => {
-                let models = chat_models(models);
                 for model in models.iter().take(LIST_LIMIT) {
-                    let mark = if name == active && model == current {
+                    let mark = if provider.name == active.provider && *model == active.model {
                         "*"
                     } else {
                         " "
@@ -86,6 +85,19 @@ fn listing(client: &Client) -> String {
         }
     }
     out.trim_end().to_string()
+}
+
+pub fn command(client: &mut Client, args: &str) -> String {
+    if client.provider_names().is_empty() {
+        return providers::NO_PROVIDERS.to_string();
+    }
+    let words: Vec<&str> = args.split_whitespace().collect();
+    match words.as_slice() {
+        [] => listing(&catalog(client)),
+        [provider, model] => select(client, provider, model),
+        [text] => find(client, text),
+        _ => "Uso: /model [proveedor] [modelo]".to_string(),
+    }
 }
 
 fn find(client: &mut Client, text: &str) -> String {
