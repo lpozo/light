@@ -1,6 +1,7 @@
 use crate::budget::Budget;
 use crate::client::Client;
 use crate::context::Context;
+use crate::conversation::{self, Event, Message};
 use crate::mcp::Mcp;
 use crate::models;
 use crate::providers::ProviderConfig;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -37,6 +39,7 @@ Ask before anything destructive (deleting, overwriting, sending data, pushing co
 is done, reply to the user without calling a tool.";
 
 const MAX_STEPS: usize = 30;
+const LIST_LIMIT: usize = 10;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const COMPACT_PROMPT: &str = "Summarize the conversation so far so that work can continue later without \
 losing anything important. Keep every fact the user stated about themselves or their project (names, \
@@ -68,6 +71,8 @@ pub struct Agent {
     skills: Vec<Skill>,
     skills_scope: Scope,
     system: String,
+    store: Option<PathBuf>,
+    conversation: Option<String>,
 }
 
 impl Agent {
@@ -95,7 +100,13 @@ impl Agent {
             skills,
             skills_scope: Scope::Off,
             system: SYSTEM_PROMPT.to_string(),
+            store: None,
+            conversation: None,
         }
+    }
+
+    pub fn set_store(&mut self, dir: Option<PathBuf>) {
+        self.store = dir;
     }
 
     pub fn skills_scope(&self) -> Scope {
@@ -124,8 +135,9 @@ impl Agent {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.context = Context::default();
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.context.clear();
+        self.save()
     }
 
     pub fn model(&self) -> &str {
@@ -155,9 +167,99 @@ impl Agent {
     pub fn new_conversation(&mut self) -> io::Result<String> {
         self.session = Session::create()?;
         self.context = Context::default();
+        self.conversation = None;
         self.started = Instant::now();
         self.spend = 0.0;
         Ok(self.session.dir().display().to_string())
+    }
+
+    pub fn list_conversations(&self) -> String {
+        let Some(dir) = &self.store else {
+            return "No se guardan conversaciones.".to_string();
+        };
+        match conversation::list(dir) {
+            Ok(summaries) if summaries.is_empty() => "No hay conversaciones guardadas.".to_string(),
+            Ok(summaries) => {
+                let mut text =
+                    String::from("Conversaciones guardadas (/resume <número> para retomar una):");
+                for (index, summary) in summaries.iter().take(LIST_LIMIT).enumerate() {
+                    text.push_str(&format!(
+                        "\n  {:>2}  {:<16} {}",
+                        index + 1,
+                        conversation::age(summary.modified),
+                        summary.preview
+                    ));
+                }
+                text
+            }
+            Err(err) => format!("No se pudo leer el directorio de conversaciones: {err}"),
+        }
+    }
+
+    pub fn resume(&mut self, reference: &str) -> Result<Vec<Message>, Box<dyn Error>> {
+        let dir = self.store.clone().ok_or("no se guardan conversaciones")?;
+        let id = match reference.parse::<usize>() {
+            Ok(number) => {
+                let summaries = conversation::list(&dir)?;
+                number
+                    .checked_sub(1)
+                    .and_then(|index| summaries.get(index))
+                    .map(|summary| summary.id.clone())
+                    .ok_or("no hay ninguna conversación con ese número")?
+            }
+            Err(_) => reference.to_string(),
+        };
+        let events = conversation::load(&dir, &id)?;
+        self.context = Context::from_events(&events);
+        let budget = events.iter().rev().find_map(|event| match event {
+            Event::Budget {
+                spend,
+                elapsed_secs,
+            } => Some((*spend, *elapsed_secs)),
+            _ => None,
+        });
+        if let Some((spend, elapsed)) = budget {
+            self.spend = spend;
+            self.started = Instant::now()
+                .checked_sub(Duration::from_secs(elapsed))
+                .unwrap_or_else(Instant::now);
+        }
+        self.conversation = Some(id);
+        Ok(conversation::transcript(&events))
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        let mut events = self.context.take_journal();
+        let Some(dir) = self.store.clone() else {
+            return Ok(());
+        };
+        let has_messages = events
+            .iter()
+            .any(|event| matches!(event, Event::Add { .. }));
+        if events.is_empty() || (self.conversation.is_none() && !has_messages) {
+            return Ok(());
+        }
+        events.push(Event::Budget {
+            spend: self.spend,
+            elapsed_secs: self.started.elapsed().as_secs(),
+        });
+        let id = self
+            .conversation
+            .get_or_insert_with(conversation::new_id)
+            .clone();
+        conversation::append(&dir, &id, &events)
+    }
+
+    fn keep_saved(
+        &mut self,
+        result: Result<String, Box<dyn Error>>,
+    ) -> Result<String, Box<dyn Error>> {
+        match self.save() {
+            Ok(()) => result,
+            Err(err) => result.and(Err(
+                format!("no se pudo guardar la conversación: {err}").into()
+            )),
+        }
     }
 
     pub fn compact(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
@@ -182,6 +284,7 @@ impl Agent {
         }
         self.context
             .replace_with(format!("[Summary of earlier context]\n{summary}"));
+        self.save()?;
         Ok(summary)
     }
 
@@ -189,7 +292,7 @@ impl Agent {
         let id = self
             .context
             .add(vec![json!({ "role": "user", "content": input })]);
-        match self.run_turn(ui) {
+        let result = match self.run_turn(ui) {
             Ok(text) => Ok(text),
             Err(err) if err.is::<Cancelled>() => {
                 self.context.add(vec![json!({
@@ -202,7 +305,8 @@ impl Agent {
                 self.context.remove_from(id);
                 Err(err)
             }
-        }
+        };
+        self.keep_saved(result)
     }
 
     fn run_turn(&mut self, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
@@ -395,7 +499,65 @@ mod tests {
         agent
             .context
             .add(vec![json!({ "role": "user", "content": "hola" })]);
-        agent.clear();
+        agent.clear().unwrap();
         assert_eq!(agent.context.tokens(), 0);
+    }
+
+    fn stored_agent(dir: &std::path::Path) -> Agent {
+        let mut agent = Agent::new(
+            Client::for_tests(),
+            Session::create().unwrap(),
+            true,
+            1000,
+            Mcp::default(),
+            Vec::new(),
+        );
+        agent.set_store(Some(dir.to_path_buf()));
+        agent
+    }
+
+    #[test]
+    fn a_saved_conversation_resumes_with_its_context_and_spend() {
+        let dir = std::env::temp_dir().join(format!("light-agent-resume-{}", std::process::id()));
+        let mut agent = stored_agent(&dir);
+        agent
+            .context
+            .add(vec![json!({ "role": "user", "content": "hola" })]);
+        agent.spend = 0.25;
+        agent.save().unwrap();
+        let id = agent.conversation.clone().unwrap();
+
+        let mut resumed = stored_agent(&dir);
+        let history = resumed.resume(&id).unwrap();
+        assert_eq!(history, vec![Message::User("hola".to_string())]);
+        assert_eq!(resumed.budget().spend, 0.25);
+        assert_eq!(resumed.context.messages().len(), 1);
+        assert_eq!(resumed.resume("1").unwrap(), history);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_a_saved_conversation_stays_cleared_on_resume() {
+        let dir = std::env::temp_dir().join(format!("light-agent-clear-{}", std::process::id()));
+        let mut agent = stored_agent(&dir);
+        agent
+            .context
+            .add(vec![json!({ "role": "user", "content": "hola" })]);
+        agent.save().unwrap();
+        let id = agent.conversation.clone().unwrap();
+        agent.clear().unwrap();
+
+        let mut resumed = stored_agent(&dir);
+        assert!(resumed.resume(&id).unwrap().is_empty());
+        assert!(resumed.context.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_written_until_there_is_a_message() {
+        let dir = std::env::temp_dir().join(format!("light-agent-empty-{}", std::process::id()));
+        let mut agent = stored_agent(&dir);
+        agent.clear().unwrap();
+        assert!(!dir.exists());
     }
 }

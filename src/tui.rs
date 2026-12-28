@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::commands::{self, Command};
+use crate::conversation::Message;
 use crate::markdown;
 use crate::models::{Catalog, Choice};
 use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
@@ -49,6 +50,7 @@ const HELP: &str = "Atajos:
   Ctrl+C               salir
 Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
+  /resume [número]  lista las conversaciones guardadas o retoma una
   /compact          resume la conversación para liberar contexto
   /model [proveedor] [modelo]  lista los modelos o cambia de modelo
   /provider         añade un proveedor (se guarda en providers.json)
@@ -79,6 +81,7 @@ enum Request {
     Turn(String),
     Clear,
     New,
+    Resume(String),
     Compact,
     Model(String),
     SetSkills(Scope),
@@ -262,7 +265,14 @@ fn spawn_worker(
     thread::spawn(move || {
         for request in requests {
             match request {
-                Request::Clear => agent.clear(),
+                Request::Clear => {
+                    if let Err(err) = agent.clear() {
+                        let text = format!("No se pudo guardar la conversación: {err}");
+                        if events.send(UiMsg::Info(text)).is_err() {
+                            break;
+                        }
+                    }
+                }
                 Request::SetSkills(on) => agent.set_skills(on),
                 Request::ModelCatalog => {
                     let message = if agent.has_providers() {
@@ -317,6 +327,25 @@ fn spawn_worker(
                         .send(UiMsg::Model(agent.model().to_string()))
                         .is_err()
                     {
+                        break;
+                    }
+                }
+                Request::Resume(reference) => {
+                    let message = if reference.is_empty() {
+                        UiMsg::Info(agent.list_conversations())
+                    } else {
+                        match agent.resume(&reference) {
+                            Ok(history) => UiMsg::Resumed {
+                                budget: agent.budget(),
+                                history,
+                            },
+                            Err(err) => UiMsg::Done {
+                                outcome: Outcome::Failed(err.to_string()),
+                                budget: agent.budget(),
+                            },
+                        }
+                    };
+                    if events.send(message).is_err() {
                         break;
                     }
                 }
@@ -509,6 +538,12 @@ impl App {
                         format!("Nueva conversación · sesión: {session_dir}"),
                     );
                 }
+                UiMsg::Resumed { budget, history } => {
+                    self.clear_screen();
+                    self.budget = budget;
+                    self.push_history(history);
+                    self.push(Kind::Info, "Conversación retomada.");
+                }
                 UiMsg::Done { outcome, budget } => {
                     self.busy = false;
                     self.cancelling = false;
@@ -551,6 +586,24 @@ impl App {
             kind,
             text: text.into(),
         });
+    }
+
+    fn push_history(&mut self, history: Vec<Message>) {
+        for message in history {
+            match message {
+                Message::User(text) => {
+                    self.history.push(text.clone());
+                    self.push(Kind::User, text);
+                }
+                Message::Assistant(text) => self.push(Kind::Assistant, text),
+                Message::Tool { label, output } => self.push(
+                    Kind::Tool {
+                        output: Some(output),
+                    },
+                    label,
+                ),
+            }
+        }
     }
 
     fn clear_screen(&mut self) {
@@ -851,6 +904,16 @@ impl App {
             Some(Command::New) => {
                 self.clear_screen();
                 let _ = self.requests.send(Request::New);
+            }
+            Some(Command::Resume(reference)) => {
+                if self.busy {
+                    self.push(
+                        Kind::Info,
+                        "Espera a que termine el turno para retomar una conversación.",
+                    );
+                } else {
+                    let _ = self.requests.send(Request::Resume(reference));
+                }
             }
             Some(Command::Compact) => {
                 self.busy = true;
@@ -1965,7 +2028,7 @@ mod tests {
         type_text(&mut app, "/");
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
         press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
-        assert_eq!(app.composer_text(), "/compact ");
+        assert_eq!(app.composer_text(), "/resume ");
     }
 
     #[test]

@@ -1,0 +1,306 @@
+use crate::context::Op;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::env;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const PREVIEW_CHARS: usize = 60;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+pub enum Event {
+    Add { messages: Vec<Value> },
+    Remove { from: u64 },
+    Op { op: Op },
+    Replace { text: String },
+    Clear,
+    Budget { spend: f64, elapsed_secs: u64 },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Message {
+    User(String),
+    Assistant(String),
+    Tool { label: String, output: String },
+}
+
+pub struct Summary {
+    pub id: String,
+    pub preview: String,
+    pub modified: SystemTime,
+}
+
+pub fn default_dir() -> Option<PathBuf> {
+    env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share/light/conversations"))
+}
+
+pub fn new_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("c{nanos}")
+}
+
+fn file_path(dir: &Path, id: &str) -> io::Result<PathBuf> {
+    if !id.starts_with('c') || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "identificador de conversación no válido",
+        ));
+    }
+    Ok(dir.join(format!("{id}.jsonl")))
+}
+
+pub fn append(dir: &Path, id: &str, events: &[Event]) -> io::Result<()> {
+    let path = file_path(dir, id)?;
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut text = String::new();
+    for event in events {
+        text.push_str(&serde_json::to_string(event)?);
+        text.push('\n');
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+pub fn load(dir: &Path, id: &str) -> io::Result<Vec<Event>> {
+    let file = File::open(file_path(dir, id)?)?;
+    let mut events = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if !line.trim().is_empty() {
+            events.push(serde_json::from_str(&line)?);
+        }
+    }
+    Ok(events)
+}
+
+pub fn list(dir: &Path) -> io::Result<Vec<Summary>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    let mut summaries = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Ok(events) = load(dir, id) else {
+            continue;
+        };
+        let first_user = transcript(&events)
+            .into_iter()
+            .find_map(|message| match message {
+                Message::User(text) => Some(preview_of(&text)),
+                _ => None,
+            });
+        let Some(preview) = first_user else {
+            continue;
+        };
+        summaries.push(Summary {
+            id: id.to_string(),
+            preview,
+            modified: entry.metadata()?.modified()?,
+        });
+    }
+    summaries.sort_by_key(|summary| std::cmp::Reverse(summary.modified));
+    Ok(summaries)
+}
+
+pub fn age(modified: SystemTime) -> String {
+    let secs = SystemTime::now()
+        .duration_since(modified)
+        .unwrap_or_default()
+        .as_secs();
+    match secs {
+        0..60 => "hace un momento".to_string(),
+        60..3600 => format!("hace {} min", secs / 60),
+        3600..86400 => format!("hace {} h", secs / 3600),
+        _ => format!("hace {} días", secs / 86400),
+    }
+}
+
+pub fn transcript(events: &[Event]) -> Vec<Message> {
+    let mut shown = Vec::new();
+    let mut labels = HashMap::new();
+    for event in events {
+        match event {
+            Event::Add { messages } => {
+                for message in messages {
+                    push_message(&mut shown, &mut labels, message);
+                }
+            }
+            Event::Clear => shown.clear(),
+            _ => {}
+        }
+    }
+    shown
+}
+
+fn push_message(shown: &mut Vec<Message>, labels: &mut HashMap<String, String>, message: &Value) {
+    let content = message["content"].as_str().unwrap_or_default();
+    match message["role"].as_str() {
+        Some("user") => shown.push(Message::User(content.to_string())),
+        Some("assistant") => {
+            for call in message["tool_calls"].as_array().into_iter().flatten() {
+                let id = call["id"].as_str().unwrap_or_default();
+                labels.insert(id.to_string(), call_label(call));
+            }
+            if !content.is_empty() {
+                shown.push(Message::Assistant(content.to_string()));
+            }
+        }
+        Some("tool") => {
+            let id = message["tool_call_id"].as_str().unwrap_or_default();
+            let label = labels
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "herramienta".to_string());
+            shown.push(Message::Tool {
+                label,
+                output: content.to_string(),
+            });
+        }
+        _ => {}
+    }
+}
+
+fn call_label(call: &Value) -> String {
+    let name = call["function"]["name"].as_str().unwrap_or_default();
+    let arguments = call["function"]["arguments"].as_str().unwrap_or("{}");
+    if name == "bash" {
+        let parsed: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        format!("$ {}", parsed["command"].as_str().unwrap_or_default())
+    } else {
+        format!("{name} {arguments}")
+    }
+}
+
+fn preview_of(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(PREVIEW_CHARS)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        env::temp_dir().join(format!("light-conv-{name}-{nanos}"))
+    }
+
+    fn user(text: &str) -> Event {
+        Event::Add {
+            messages: vec![json!({ "role": "user", "content": text })],
+        }
+    }
+
+    #[test]
+    fn events_round_trip_through_the_file() {
+        let dir = temp_dir("roundtrip");
+        let events = vec![
+            user("hola"),
+            Event::Budget {
+                spend: 0.5,
+                elapsed_secs: 12,
+            },
+        ];
+        append(&dir, "c42", &events).unwrap();
+        let loaded = load(&dir, "c42").unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert!(matches!(
+            loaded[1],
+            Event::Budget { spend, elapsed_secs: 12 } if spend == 0.5
+        ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn transcript_keeps_user_text_and_tool_outputs() {
+        let events = vec![
+            user("lista los ficheros"),
+            Event::Add {
+                messages: vec![
+                    json!({
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "c1",
+                            "type": "function",
+                            "function": { "name": "bash", "arguments": "{\"command\":\"ls\"}" }
+                        }]
+                    }),
+                    json!({ "role": "tool", "tool_call_id": "c1", "content": "a.txt" }),
+                ],
+            },
+            Event::Add {
+                messages: vec![json!({ "role": "assistant", "content": "Hay un fichero." })],
+            },
+        ];
+        assert_eq!(
+            transcript(&events),
+            vec![
+                Message::User("lista los ficheros".to_string()),
+                Message::Tool {
+                    label: "$ ls".to_string(),
+                    output: "a.txt".to_string(),
+                },
+                Message::Assistant("Hay un fichero.".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn transcript_starts_again_after_a_clear() {
+        let events = vec![user("antes"), Event::Clear, user("después")];
+        assert_eq!(
+            transcript(&events),
+            vec![Message::User("después".to_string())]
+        );
+    }
+
+    #[test]
+    fn invalid_ids_are_rejected_before_touching_the_disk() {
+        let dir = temp_dir("ids");
+        assert!(load(&dir, "../secreto").is_err());
+        assert!(append(&dir, "a/b", &[]).is_err());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn list_puts_the_newest_conversation_first_with_its_first_message() {
+        let dir = temp_dir("list");
+        append(&dir, "c1", &[user("primera")]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        append(&dir, "c2", &[user("segunda   con  espacios")]).unwrap();
+        let listed = list(&dir).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "c2");
+        assert_eq!(listed[0].preview, "segunda con espacios");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

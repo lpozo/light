@@ -3,6 +3,7 @@ pub enum Command {
     Exit,
     Clear,
     New,
+    Resume(String),
     Compact,
     Help,
     Model(String),
@@ -15,6 +16,7 @@ const CATALOG: &[(&str, &str)] = &[
         "/new",
         "conversación nueva: sesión nueva, presupuesto a cero",
     ),
+    ("/resume", "lista las conversaciones guardadas o retoma una"),
     ("/compact", "resume la conversación para liberar contexto"),
     ("/model", "lista los modelos o cambia de modelo"),
     ("/provider", "añade un proveedor"),
@@ -46,6 +48,12 @@ pub fn parse(input: &str) -> Option<Command> {
         .filter(|args| args.is_empty() || args.starts_with(' '))
     {
         return Some(Command::Model(args.trim().to_string()));
+    }
+    if let Some(args) = input
+        .strip_prefix("/resume")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(Command::Resume(args.trim().to_string()));
     }
     Some(match input {
         "/exit" | "/quit" => Command::Exit,
@@ -83,6 +91,16 @@ mod tests {
         assert_eq!(
             parse("/modelx"),
             Some(Command::Unknown("/modelx".to_string()))
+        );
+    }
+
+    #[test]
+    fn parses_resume_with_an_optional_reference() {
+        assert_eq!(parse("/resume"), Some(Command::Resume(String::new())));
+        assert_eq!(parse("/resume 2"), Some(Command::Resume("2".to_string())));
+        assert_eq!(
+            parse("/resumen"),
+            Some(Command::Unknown("/resumen".to_string()))
         );
     }
 

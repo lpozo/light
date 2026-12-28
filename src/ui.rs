@@ -1,4 +1,5 @@
 use crate::budget::Budget;
+use crate::conversation::Message;
 use crate::models::Catalog;
 use std::io::{self, Write};
 use std::sync::mpsc::{Sender, channel};
@@ -40,9 +41,22 @@ pub enum UiMsg {
     TextDelta(String),
     ToolCall(String),
     ToolOutput(String),
-    Approval { label: String, reply: Sender<bool> },
-    Done { outcome: Outcome, budget: Budget },
-    Reset { budget: Budget, session_dir: String },
+    Approval {
+        label: String,
+        reply: Sender<bool>,
+    },
+    Done {
+        outcome: Outcome,
+        budget: Budget,
+    },
+    Reset {
+        budget: Budget,
+        session_dir: String,
+    },
+    Resumed {
+        budget: Budget,
+        history: Vec<Message>,
+    },
     Info(String),
     Model(String),
     Catalog(Catalog),
