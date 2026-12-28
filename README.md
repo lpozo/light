@@ -53,12 +53,15 @@ Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.con
 | `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |
+| `LIGHT_TUI` | `fullscreen` | Modo de la TUI: `fullscreen` (pantalla alternativa, con scroll propio) o `inline` (se dibuja al pie y la conversación queda en el historial del terminal). |
 
 ### Interfaz
 
 La TUI tiene la transcripción (arriba), el compositor de mensajes, una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y una línea de atajos (abajo).
 
-Atajos:
+Con `LIGHT_TUI=inline` la TUI no ocupa la pantalla: se dibuja al pie, los mensajes terminados se escriben en el historial del terminal (con su scroll y su búsqueda nativos) y no hay scroll interno, búsqueda ni captura del ratón. Ctrl+L, `/clear` y `/new` limpian solo lo visible.
+
+Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+L y Ctrl+C):
 
 | Tecla | Acción |
 | --- | --- |
