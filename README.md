@@ -197,10 +197,12 @@ Los recuerdos son datos que quieres que el modelo tenga siempre presentes: quié
 
 - `/memory` (o `/memory list`) los numera.
 - `/memory add <texto>` añade uno. Debe ocupar una sola línea.
+- `/memory suggest` pide al modelo que proponga recuerdos a partir de la conversación actual. Muestra una lista numerada y no guarda nada.
+- `/memory accept <números>` guarda las sugerencias que elijas (`/memory accept 1 3`). Después la lista se descarta, así que hay que pedir `suggest` de nuevo para otra tanda. Cada `suggest` es una llamada al modelo y suma al presupuesto.
 - `/memory del <número>` borra el que indiques por su número. Light reescribe el archivo al añadir o borrar, así que se pierde el formato que hubieras puesto a mano.
 - Los recuerdos van en el prompt de sistema de cada turno. Si editas el archivo a mano, el cambio se aplica en el turno siguiente.
 
-Los recuerdos no se extraen automáticamente de las conversaciones: solo se guarda lo que añades tú.
+Los recuerdos no se extraen automáticamente: el modelo solo propone, y solo se guarda lo que aceptas. Las sugerencias se piden de la conversación actual, así que si quieres sacar recuerdos de una conversación guardada, primero retómala con `/resume`.
 
 ## Desarrollo
 
