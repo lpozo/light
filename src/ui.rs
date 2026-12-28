@@ -1,14 +1,23 @@
 use crate::budget::Budget;
 use crate::conversation::Message;
 use crate::models::Catalog;
+use crate::stream::Delta;
 use std::io::{self, Write};
 use std::sync::mpsc::{Sender, channel};
 
 pub trait Ui {
     fn text_delta(&mut self, delta: &str);
+    fn reasoning_delta(&mut self, delta: &str);
     fn tool_call(&mut self, label: &str);
     fn tool_output(&mut self, output: &str);
     fn approve(&mut self, label: &str) -> bool;
+}
+
+pub fn forward(ui: &mut dyn Ui, delta: Delta<'_>) {
+    match delta {
+        Delta::Text(text) => ui.text_delta(text),
+        Delta::Reasoning(text) => ui.reasoning_delta(text),
+    }
 }
 
 pub struct PlainUi;
@@ -18,6 +27,8 @@ impl Ui for PlainUi {
         print!("{delta}");
         let _ = io::stdout().flush();
     }
+
+    fn reasoning_delta(&mut self, _delta: &str) {}
 
     fn tool_call(&mut self, label: &str) {
         println!("\n  {label}");
@@ -50,6 +61,7 @@ pub enum Reply {
 
 pub enum UiMsg {
     TextDelta(String),
+    ReasoningDelta(String),
     ToolCall(String),
     ToolOutput(String),
     Approval {
@@ -70,6 +82,10 @@ pub struct ChannelUi(pub Sender<UiMsg>);
 impl Ui for ChannelUi {
     fn text_delta(&mut self, delta: &str) {
         let _ = self.0.send(UiMsg::TextDelta(delta.to_string()));
+    }
+
+    fn reasoning_delta(&mut self, delta: &str) {
+        let _ = self.0.send(UiMsg::ReasoningDelta(delta.to_string()));
     }
 
     fn tool_call(&mut self, label: &str) {

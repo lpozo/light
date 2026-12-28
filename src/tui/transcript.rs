@@ -42,6 +42,29 @@ pub(super) fn push_banner(rows: &mut Vec<Row>, info: &str) {
     }
 }
 
+pub(super) fn push_thinking(rows: &mut Vec<Row>, text: &str, width: usize, expanded: bool) {
+    let style = Style::new().dim().italic();
+    let count = text.lines().count();
+    let lines = if count == 1 { "línea" } else { "líneas" };
+    let (prefix, action) = if expanded {
+        ("▾ ", "Ctrl+T oculta")
+    } else {
+        ("▸ ", "Ctrl+T muestra")
+    };
+    push_text(
+        rows,
+        prefix,
+        &format!("pensamiento · {count} {lines} · {action}"),
+        width,
+        style,
+    );
+    if expanded {
+        for line in text.lines() {
+            push_text(rows, "  ", line, width, style);
+        }
+    }
+}
+
 pub(super) fn push_assistant(rows: &mut Vec<Row>, text: &str, width: usize) {
     rows.extend(markdown::render(text, width).into_iter().map(Row::hard));
 }
@@ -68,6 +91,7 @@ impl App {
     pub(super) fn is_done(&self, index: usize) -> bool {
         match self.entries[index].kind {
             Kind::Streaming => false,
+            Kind::Thinking => index + 1 < self.entries.len(),
             Kind::Tool { output: None } => index + 1 < self.entries.len(),
             _ => true,
         }
@@ -170,13 +194,16 @@ impl App {
     pub(super) fn entry_rows(&self, entries: &[Entry], width: usize) -> Vec<Row> {
         let mut rows = Vec::new();
         for entry in entries {
-            if matches!(entry.kind, Kind::User | Kind::Assistant | Kind::Streaming)
-                && !rows.is_empty()
+            if matches!(
+                entry.kind,
+                Kind::User | Kind::Assistant | Kind::Streaming | Kind::Thinking
+            ) && !rows.is_empty()
             {
                 rows.push(Row::hard(Line::default()));
             }
             match &entry.kind {
                 Kind::Banner => push_banner(&mut rows, &entry.text),
+                Kind::Thinking => push_thinking(&mut rows, &entry.text, width, self.thinking),
                 Kind::User => push_user(&mut rows, &entry.text, width),
                 Kind::Assistant => push_assistant(&mut rows, &entry.text, width),
                 Kind::Streaming => {

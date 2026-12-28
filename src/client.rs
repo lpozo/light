@@ -1,5 +1,5 @@
 use crate::providers::{self, ProviderConfig};
-use crate::stream::read_stream;
+use crate::stream::{Delta, read_stream};
 use reqwest::blocking::RequestBuilder;
 use serde_json::{Value, json};
 use std::env;
@@ -229,7 +229,7 @@ pub trait ChatModel {
         messages: &[Value],
         tools: &[Value],
         cancel: &AtomicBool,
-        on_text: &mut dyn FnMut(&str),
+        on_delta: &mut dyn FnMut(Delta<'_>),
     ) -> Result<Reply, Box<dyn Error>>;
 }
 
@@ -239,7 +239,7 @@ impl ChatModel for Client {
         messages: &[Value],
         tools: &[Value],
         cancel: &AtomicBool,
-        on_text: &mut dyn FnMut(&str),
+        on_delta: &mut dyn FnMut(Delta<'_>),
     ) -> Result<Reply, Box<dyn Error>> {
         let mut body = json!({
             "model": self.model,
@@ -266,6 +266,6 @@ impl ChatModel for Client {
             let text = response.text()?;
             return Err(format!("HTTP {status}: {text}").into());
         }
-        read_stream(BufReader::new(response), cancel, on_text)
+        read_stream(BufReader::new(response), cancel, on_delta)
     }
 }
