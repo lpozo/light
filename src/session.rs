@@ -61,6 +61,12 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 pub fn queued_ops(dir: &Path) -> Vec<Op> {
     fs::read_to_string(dir.join("ops.jsonl"))
         .map(|text| {
@@ -69,4 +75,18 @@ pub fn queued_ops(dir: &Path) -> Vec<Op> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_its_directory_when_dropped() {
+        let session = Session::create().unwrap();
+        let dir = session.dir().to_path_buf();
+        assert!(dir.join("bin/ctx").exists());
+        drop(session);
+        assert!(!dir.exists());
+    }
 }

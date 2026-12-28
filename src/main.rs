@@ -37,7 +37,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("{err}");
         std::process::exit(1);
     });
-    let session = Session::create()?;
     let config = mcp::load_config().unwrap_or_else(|err| {
         eprintln!("mcp: configuración inválida: {err}");
         BTreeMap::new()
@@ -52,6 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("{err}");
         std::process::exit(2);
     });
+    let session = Session::create()?;
     let has_providers = !client.provider_names().is_empty();
     let providers_path = providers::config_path()
         .map(|path| path.display().to_string())

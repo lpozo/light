@@ -214,10 +214,10 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let (events_tx, events_rx) = mpsc::channel();
     let budget = agent.budget();
     let cancel = agent.cancel_flag();
-    spawn_worker(agent, requests_rx, events_tx);
+    let worker = spawn_worker(agent, requests_rx, events_tx);
 
     let inline = info.inline;
-    let mut app = App::new(info, requests_tx, events_rx, cancel);
+    let mut app = App::new(info, requests_tx, events_rx, Arc::clone(&cancel));
     app.budget = budget;
     if inline {
         let mut terminal = ratatui::init_with_options(TerminalOptions {
@@ -230,6 +230,7 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
         let _ = io::stdout().flush();
         let _ = disable_raw_mode();
         let _ = terminal.show_cursor();
+        finish(app, &cancel, worker);
         return result;
     }
     let mut terminal = ratatui::init();
@@ -241,6 +242,7 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     .and_then(|_| app.run(&mut terminal));
     let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
+    finish(app, &cancel, worker);
     result
 }
 
@@ -252,7 +254,11 @@ fn outcome_of(result: Result<String, Box<dyn Error>>) -> Outcome {
     }
 }
 
-fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<UiMsg>) {
+fn spawn_worker(
+    mut agent: Agent,
+    requests: Receiver<Request>,
+    events: Sender<UiMsg>,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         for request in requests {
             match request {
@@ -353,7 +359,13 @@ fn spawn_worker(mut agent: Agent, requests: Receiver<Request>, events: Sender<Ui
                 }
             }
         }
-    });
+    })
+}
+
+fn finish(app: App, cancel: &AtomicBool, worker: thread::JoinHandle<()>) {
+    cancel.store(true, Ordering::SeqCst);
+    drop(app);
+    let _ = worker.join();
 }
 
 impl App {
