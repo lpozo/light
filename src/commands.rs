@@ -10,6 +10,32 @@ pub enum Command {
     Unknown(String),
 }
 
+const CATALOG: &[(&str, &str)] = &[
+    (
+        "/new",
+        "conversación nueva: sesión nueva, presupuesto a cero",
+    ),
+    ("/compact", "resume la conversación para liberar contexto"),
+    ("/model", "lista los modelos o cambia de modelo"),
+    ("/provider", "añade un proveedor"),
+    ("/clear", "borra la pantalla y el contexto del modelo"),
+    ("/skills", "lista los skills y si el modelo los usa"),
+    ("/skill", "usa un skill, con una tarea opcional"),
+    ("/help", "muestra la ayuda"),
+    ("/exit", "sale"),
+];
+
+pub fn completions(input: &str) -> Vec<(&'static str, &'static str)> {
+    if !input.starts_with('/') || input.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    CATALOG
+        .iter()
+        .copied()
+        .filter(|(name, _)| name.starts_with(input))
+        .collect()
+}
+
 pub fn parse(input: &str) -> Option<Command> {
     let input = input.trim();
     if !input.starts_with('/') {
@@ -58,6 +84,22 @@ mod tests {
             parse("/modelx"),
             Some(Command::Unknown("/modelx".to_string()))
         );
+    }
+
+    #[test]
+    fn completes_slash_commands_by_prefix() {
+        let names = |input| -> Vec<&'static str> {
+            completions(input)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert_eq!(names("/").len(), CATALOG.len());
+        assert_eq!(names("/mo"), ["/model"]);
+        assert_eq!(names("/skill"), ["/skills", "/skill"]);
+        assert!(names("/x").is_empty());
+        assert!(names("hola").is_empty());
+        assert!(names("/mo dels").is_empty());
     }
 
     #[test]

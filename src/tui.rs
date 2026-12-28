@@ -199,6 +199,8 @@ pub struct App {
     approval: Option<Approval>,
     picker: Option<Picker>,
     search: Option<Search>,
+    suggest: usize,
+    suggest_closed: bool,
     provider_form: Option<ProviderForm>,
     budget: Budget,
     info: Info,
@@ -382,6 +384,8 @@ impl App {
             approval: None,
             picker: None,
             search: None,
+            suggest: 0,
+            suggest_closed: false,
             provider_form: None,
             budget: Budget {
                 limit_tokens: 200_000,
@@ -723,6 +727,10 @@ impl App {
             self.on_search_key(key);
             return;
         }
+        let suggestions = self.suggestions();
+        if !suggestions.is_empty() && self.on_suggest_key(key, &suggestions) {
+            return;
+        }
         match key.code {
             KeyCode::Enter
                 if key
@@ -866,12 +874,55 @@ impl App {
     fn set_composer(&mut self, text: &str) {
         self.composer = text.chars().collect();
         self.cursor = self.composer.len();
+        self.composer_edited();
+    }
+
+    fn composer_edited(&mut self) {
+        self.suggest = 0;
+        self.suggest_closed = false;
+    }
+
+    fn composer_text(&self) -> String {
+        self.composer.iter().collect()
+    }
+
+    fn suggestions(&self) -> Vec<(&'static str, &'static str)> {
+        if self.suggest_closed || !self.is_single_line() {
+            return Vec::new();
+        }
+        commands::completions(&self.composer_text())
+    }
+
+    fn on_suggest_key(&mut self, key: KeyEvent, suggestions: &[(&str, &str)]) -> bool {
+        let selected = suggestions[self.suggest.min(suggestions.len() - 1)].0;
+        let last = suggestions.len() - 1;
+        match key.code {
+            KeyCode::Up => self.suggest = self.suggest.saturating_sub(1),
+            KeyCode::Down => self.suggest = (self.suggest + 1).min(last),
+            KeyCode::Tab => self.complete(selected),
+            KeyCode::Enter
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+                    && self.composer_text() != selected =>
+            {
+                self.complete(selected)
+            }
+            KeyCode::Esc => self.suggest_closed = true,
+            _ => return false,
+        }
+        true
+    }
+
+    fn complete(&mut self, name: &str) {
+        self.set_composer(&format!("{name} "));
     }
 
     fn insert(&mut self, c: char) {
         self.composer.insert(self.cursor, c);
         self.cursor += 1;
         self.history_pos = None;
+        self.composer_edited();
     }
 
     fn backspace(&mut self) {
@@ -879,6 +930,7 @@ impl App {
             self.cursor -= 1;
             self.composer.remove(self.cursor);
             self.history_pos = None;
+            self.composer_edited();
         }
     }
 
@@ -886,6 +938,7 @@ impl App {
         if self.cursor < self.composer.len() {
             self.composer.remove(self.cursor);
             self.history_pos = None;
+            self.composer_edited();
         }
     }
 
@@ -943,6 +996,11 @@ impl App {
 
         self.render_transcript(frame, transcript);
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
+        let suggestions = self.suggestions();
+        if !suggestions.is_empty() {
+            let selected = self.suggest.min(suggestions.len() - 1);
+            render_suggestions(frame, composer, &suggestions, selected);
+        }
         self.render_status(frame, status);
         let up = self.scroll.min(self.view.get().max_scroll);
         let hint_line = if self.search.is_some() {
@@ -1158,11 +1216,31 @@ impl App {
         let y = area.y + 1 + cursor_row.saturating_sub(offset) as u16;
         frame.set_cursor_position(Position::new(x, y));
     }
+}
 
-    #[cfg(test)]
-    fn composer_text(&self) -> String {
-        self.composer.iter().collect()
-    }
+fn render_suggestions(frame: &mut Frame, anchor: Rect, items: &[(&str, &str)], selected: usize) {
+    let height = (items.len() as u16 + 2).min(anchor.y);
+    let area = Rect::new(
+        anchor.x,
+        anchor.y.saturating_sub(height),
+        anchor.width,
+        height,
+    );
+    let lines: Vec<Line> = items
+        .iter()
+        .enumerate()
+        .map(|(index, (name, description))| {
+            let text = format!(" {name:<12} {description}");
+            if index == selected {
+                Line::from(Span::styled(text, Style::new().reversed()))
+            } else {
+                Line::from(text)
+            }
+        })
+        .collect();
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" comandos ").cyan();
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn render_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
@@ -1848,6 +1926,52 @@ mod tests {
         assert!(screen.contains("light · test"));
         assert!(!screen.contains("Enter enviar"));
         assert!(screen.contains("hola"));
+    }
+
+    #[test]
+    fn tab_completes_the_selected_slash_command() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/he");
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "/help ");
+    }
+
+    #[test]
+    fn enter_completes_an_incomplete_command_and_submits_an_exact_one() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/he");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "/help ");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.composer_text().is_empty());
+        assert!(app.entries.last().unwrap().text.contains("Atajos"));
+    }
+
+    #[test]
+    fn up_and_down_choose_among_the_suggestions() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/");
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.composer_text(), "/compact ");
+    }
+
+    #[test]
+    fn esc_closes_the_suggestions_until_the_text_changes() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/");
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.suggestions().is_empty());
+        assert!(!app.cancel.load(Ordering::SeqCst));
+        type_text(&mut app, "m");
+        assert_eq!(app.suggestions().len(), 1);
+    }
+
+    #[test]
+    fn no_suggestions_once_the_command_has_arguments() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/model ");
+        assert!(app.suggestions().is_empty());
     }
 
     #[test]
