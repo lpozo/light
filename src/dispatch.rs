@@ -294,12 +294,10 @@ fn mcp_text(agent: &Agent<Client>) -> String {
         "Servidores MCP (activos para el modelo: {servers}, herramientas: {tools}). Cambia con /mcp on|off [nombre...]."
     )];
     for status in statuses {
-        let state = if !status.connected {
-            "pendiente".to_string()
-        } else if status.enabled {
+        let state = if status.enabled {
             format!("activo, {} herramienta(s)", status.tools)
         } else {
-            "apagado".to_string()
+            "inactivo".to_string()
         };
         lines.push(format!("  {}  ({state})", status.name));
     }
@@ -414,9 +412,9 @@ mod tests {
             ))
             .contains("guardado")
         );
-        assert!(!agent.mcp_status()[0].connected);
+        assert!(!agent.mcp_status()[0].enabled);
         assert!(mcp::read_config(&config_path).unwrap().contains_key("fake"));
-        assert!(text(mcp_command(&mut agent, "")).contains("pendiente"));
+        assert!(text(mcp_command(&mut agent, "")).contains("inactivo"));
         assert!(
             text(mcp_command(
                 &mut agent,
@@ -437,7 +435,7 @@ mod tests {
         assert!(text(mcp_command(&mut agent, "on nope")).contains("No hay ningún servidor"));
         assert!(text(mcp_command(&mut agent, "on fake")).contains("activo"));
         assert_eq!(agent.mcp_counts().0, 1);
-        assert!(text(mcp_command(&mut agent, "off fake")).contains("apagado"));
+        assert!(text(mcp_command(&mut agent, "off fake")).contains("inactivo"));
         assert_eq!(agent.mcp_counts().0, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
