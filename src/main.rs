@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("{err}");
         std::process::exit(2);
     });
+    let skills_enabled = skills::names_in(&skills, skills_scope);
     let session = Session::create()?;
     let has_providers = !client.provider_names().is_empty();
     let providers_path = providers::config_path()
@@ -77,13 +78,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         mcp_servers: mcp.server_count(),
         mcp_tools: mcp.tool_count(),
         skills: skills.clone(),
-        skills_scope,
+        skills_enabled: skills_enabled.clone(),
         has_providers,
         providers_path,
         inline: inline_from_env(),
     };
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
-    agent.set_skills(skills_scope);
+    agent.set_skills(skills_enabled);
     agent.set_store(conversation::default_dir());
     agent.set_memory_file(memory::default_path());
     agent.set_mcp_config(mcp::config_path());
@@ -145,7 +146,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             continue;
         }
 
-        match dispatch::route(line, &info.skills, agent.skills_scope()) {
+        match dispatch::route(line, &info.skills, agent.skills_enabled()) {
             Input::Notice(reply) => print_reply(reply, &agent),
             Input::Act(action) => {
                 match &action {

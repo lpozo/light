@@ -6,7 +6,7 @@ use crate::error::Cancelled;
 use crate::mcp::ServerConfig;
 use crate::memory::Memory;
 use crate::providers::{self, ProviderConfig};
-use crate::skills::{self, Expanded, Scope, Skill};
+use crate::skills::{self, Expanded, Skill};
 use crate::ui::{Reply, Ui};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -14,12 +14,12 @@ use std::error::Error;
 const LIST_LIMIT: usize = 10;
 const MEMORY_USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
 /memory suggest · /memory accept <números>";
-const MCP_USAGE: &str = "Uso: /mcp [list|on|off] · /mcp add <nombre> <comando> [args...]";
+const MCP_USAGE: &str = "Uso: /mcp [on|off [nombre...]] · /mcp add <nombre> <comando> [args...]";
 
 pub enum Action {
     Turn { text: String, message: String },
     Command(Command),
-    Skills(Scope),
+    Skills(BTreeSet<String>),
     AddProvider(ProviderConfig),
     SelectModel { provider: String, model: String },
 }
@@ -29,11 +29,11 @@ pub enum Input {
     Notice(Reply),
 }
 
-pub fn route(line: &str, skills: &[Skill], scope: Scope) -> Input {
-    match skills::expand(line, skills, scope) {
+pub fn route(line: &str, skills: &[Skill], enabled: &BTreeSet<String>) -> Input {
+    match skills::expand(line, skills, enabled) {
         Some(Expanded::List(text)) => Input::Notice(Reply::Info(text)),
         Some(Expanded::Error(text)) => Input::Notice(Reply::Error(text)),
-        Some(Expanded::Enable(scope)) => Input::Act(Action::Skills(scope)),
+        Some(Expanded::Enable(names)) => Input::Act(Action::Skills(names)),
         Some(Expanded::Turn(message)) => Input::Act(Action::Turn {
             text: line.to_string(),
             message,
@@ -51,9 +51,10 @@ pub fn route(line: &str, skills: &[Skill], scope: Scope) -> Input {
 pub fn run(agent: &mut Agent<Client>, action: Action, ui: &mut dyn Ui) -> Reply {
     match action {
         Action::Turn { message, .. } => turn_reply(agent.turn(&message, ui)),
-        Action::Skills(scope) => {
-            agent.set_skills(scope);
-            Reply::Info(format!("Skills para el modelo: {}.", scope.label()))
+        Action::Skills(names) => {
+            let count = names.len();
+            agent.set_skills(names);
+            Reply::Info(format!("Skills activos para el modelo: {count}."))
         }
         Action::AddProvider(config) => match agent.add_provider(config) {
             Ok(text) => Reply::Info(text),
@@ -228,22 +229,26 @@ fn memory_suggest(agent: &mut Agent<Client>) -> Reply {
 fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
     let mut words = args.split_whitespace();
     match words.next() {
-        None | Some("list") => Reply::Info(mcp_status(agent)),
+        None | Some("list") => Reply::Info(mcp_text(agent)),
         Some("on") => {
-            let warnings = agent.set_mcp(true);
-            let mut text = format!(
-                "MCP activado: {} servidor(es), {} herramienta(s).",
-                agent.mcp_servers().len(),
-                agent.mcp_tools()
-            );
-            for warning in warnings {
-                text.push_str(&format!("\n  no se pudo conectar a {warning}"));
+            let names: Vec<String> = words.map(str::to_string).collect();
+            match agent.mcp_on(&names) {
+                Ok(warnings) => {
+                    let mut text = mcp_text(agent);
+                    for warning in warnings {
+                        text.push_str(&format!("\n  no se pudo conectar a {warning}"));
+                    }
+                    Reply::Info(text)
+                }
+                Err(err) => Reply::Error(err),
             }
-            Reply::Info(text)
         }
         Some("off") => {
-            agent.set_mcp(false);
-            Reply::Info("MCP desactivado para el modelo.".to_string())
+            let names: Vec<String> = words.map(str::to_string).collect();
+            match agent.mcp_off(&names) {
+                Ok(()) => Reply::Info(mcp_text(agent)),
+                Err(err) => Reply::Error(err),
+            }
         }
         Some("add") => match (words.next(), words.next()) {
             (Some(name), Some(command)) => {
@@ -259,26 +264,25 @@ fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
     }
 }
 
-fn mcp_status(agent: &Agent<Client>) -> String {
-    let state = if agent.mcp_enabled() {
-        "activado"
-    } else {
-        "desactivado"
-    };
+fn mcp_text(agent: &Agent<Client>) -> String {
+    let statuses = agent.mcp_status();
+    if statuses.is_empty() {
+        return "No hay servidores MCP. Añade uno con /mcp add <nombre> <comando> [args...]."
+            .to_string();
+    }
+    let (servers, tools) = agent.mcp_counts();
     let mut lines = vec![format!(
-        "MCP para el modelo: {state}. Cambia con /mcp on o /mcp off."
+        "Servidores MCP (activos para el modelo: {servers}, herramientas: {tools}). Cambia con /mcp on|off [nombre...]."
     )];
-    for (name, tools) in agent.mcp_servers() {
-        lines.push(format!("  {name}  ({tools} herramienta(s))"));
-    }
-    for name in agent.mcp_pending() {
-        lines.push(format!("  {name}  (pendiente, se conecta con /mcp on)"));
-    }
-    if lines.len() == 1 {
-        lines.push(
-            "No hay servidores MCP. Añade uno con /mcp add <nombre> <comando> [args...]."
-                .to_string(),
-        );
+    for status in statuses {
+        let state = if !status.connected {
+            "pendiente".to_string()
+        } else if status.enabled {
+            format!("activo, {} herramienta(s)", status.tools)
+        } else {
+            "apagado".to_string()
+        };
+        lines.push(format!("  {}  ({state})", status.name));
     }
     lines.join("\n")
 }
@@ -377,9 +381,8 @@ mod tests {
     }
 
     #[test]
-    fn mcp_add_saves_and_queues_until_mcp_is_turned_on() {
+    fn mcp_add_saves_the_server_as_pending() {
         let dir = temp_dir("dispatch-mcp");
-        std::fs::create_dir_all(&dir).unwrap();
         let config_path = dir.join("mcp.json");
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
         let mut agent = agent(&dir);
@@ -392,8 +395,7 @@ mod tests {
             ))
             .contains("guardado")
         );
-        assert_eq!(agent.mcp_pending(), ["fake"]);
-        assert!(agent.mcp_servers().is_empty());
+        assert!(!agent.mcp_status()[0].connected);
         assert!(mcp::read_config(&config_path).unwrap().contains_key("fake"));
         assert!(text(mcp_command(&mut agent, "")).contains("pendiente"));
         assert!(
@@ -407,19 +409,17 @@ mod tests {
     }
 
     #[test]
-    fn mcp_on_connects_the_pending_servers_and_off_hides_them() {
+    fn mcp_on_and_off_take_server_names() {
         let dir = temp_dir("dispatch-mcp-on");
-        std::fs::create_dir_all(&dir).unwrap();
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
         let mut agent = agent(&dir);
         agent.set_mcp_config(Some(dir.join("mcp.json")));
         mcp_command(&mut agent, &format!("add fake python3 {script}"));
-        assert!(text(mcp_command(&mut agent, "on")).contains("activado"));
-        assert!(agent.mcp_enabled());
-        assert_eq!(agent.mcp_servers()[0].0, "fake");
-        assert!(agent.mcp_pending().is_empty());
-        assert!(text(mcp_command(&mut agent, "off")).contains("desactivado"));
-        assert!(!agent.mcp_enabled());
+        assert!(text(mcp_command(&mut agent, "on nope")).contains("No hay ningún servidor"));
+        assert!(text(mcp_command(&mut agent, "on fake")).contains("activo"));
+        assert_eq!(agent.mcp_counts().0, 1);
+        assert!(text(mcp_command(&mut agent, "off fake")).contains("apagado"));
+        assert_eq!(agent.mcp_counts().0, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -429,7 +429,7 @@ mod tests {
         let mut agent = agent(&dir);
         let reply = mcp_command(&mut agent, "add fake python3");
         assert!(text(reply).contains("No se guarda"));
-        assert!(agent.mcp_pending().is_empty());
+        assert!(agent.mcp_status().is_empty());
     }
 
     #[test]
@@ -443,11 +443,11 @@ mod tests {
     #[test]
     fn routes_commands_and_turns() {
         assert!(matches!(
-            route("/exit", &[], Scope::Off),
+            route("/exit", &[], &BTreeSet::new()),
             Input::Act(Action::Command(Command::Exit))
         ));
         assert!(matches!(
-            route("hola", &[], Scope::Off),
+            route("hola", &[], &BTreeSet::new()),
             Input::Act(Action::Turn { ref message, .. }) if message == "hola"
         ));
     }

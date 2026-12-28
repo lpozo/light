@@ -9,10 +9,11 @@ use crate::memory::Memory;
 use crate::models;
 use crate::providers::ProviderConfig;
 use crate::session::Session;
-use crate::skills::{self, Scope, Skill};
+use crate::skills::{self, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
@@ -64,11 +65,10 @@ pub struct Agent<M: ChatModel = Client> {
     spend: f64,
     mcp: Mcp,
     mcp_config: Option<PathBuf>,
-    mcp_enabled: bool,
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
     skills: Vec<Skill>,
-    skills_scope: Scope,
+    skills_enabled: BTreeSet<String>,
     store: Store,
     memory: Memory,
 }
@@ -111,7 +111,7 @@ impl<M: ChatModel> Agent<M> {
         mcp: Mcp,
         skills: Vec<Skill>,
     ) -> Self {
-        let tools = tool_definitions(&mcp, false);
+        let tools = tool_definitions(&mcp);
         Self {
             model,
             session,
@@ -122,11 +122,10 @@ impl<M: ChatModel> Agent<M> {
             spend: 0.0,
             mcp,
             mcp_config: None,
-            mcp_enabled: false,
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
             skills,
-            skills_scope: Scope::Off,
+            skills_enabled: BTreeSet::new(),
             store: Store::default(),
             memory: Memory::default(),
         }
@@ -142,8 +141,8 @@ impl<M: ChatModel> Agent<M> {
 
     fn prompt(&self) -> String {
         let mut prompt = SYSTEM_PROMPT.to_string();
-        if self.skills_scope.enabled() {
-            prompt.push_str(&skills::index(&self.skills, self.skills_scope));
+        if !self.skills_enabled.is_empty() {
+            prompt.push_str(&skills::index(&self.skills, &self.skills_enabled));
         }
         if let Some(section) = self.memory.section() {
             prompt.push_str(&section);
@@ -188,31 +187,24 @@ impl<M: ChatModel> Agent<M> {
         self.mcp_config = path;
     }
 
-    pub fn mcp_enabled(&self) -> bool {
-        self.mcp_enabled
+    pub fn mcp_status(&self) -> Vec<mcp::ServerStatus> {
+        self.mcp.status()
     }
 
-    pub fn set_mcp(&mut self, enabled: bool) -> Vec<String> {
-        self.mcp_enabled = enabled;
-        let warnings = if enabled {
-            self.mcp.connect_pending()
-        } else {
-            Vec::new()
-        };
-        self.tools = tool_definitions(&self.mcp, enabled);
-        warnings
+    pub fn mcp_counts(&self) -> (usize, usize) {
+        (self.mcp.server_count(), self.mcp.tool_count())
     }
 
-    pub fn mcp_servers(&self) -> Vec<(&str, usize)> {
-        self.mcp.servers()
+    pub fn mcp_on(&mut self, names: &[String]) -> Result<Vec<String>, String> {
+        let warnings = self.mcp.enable(names)?;
+        self.tools = tool_definitions(&self.mcp);
+        Ok(warnings)
     }
 
-    pub fn mcp_pending(&self) -> Vec<&str> {
-        self.mcp.pending_names()
-    }
-
-    pub fn mcp_tools(&self) -> usize {
-        self.mcp.tool_count()
+    pub fn mcp_off(&mut self, names: &[String]) -> Result<(), String> {
+        self.mcp.disable(names)?;
+        self.tools = tool_definitions(&self.mcp);
+        Ok(())
     }
 
     pub fn add_mcp_server(&mut self, name: &str, config: ServerConfig) -> Result<String, String> {
@@ -230,25 +222,17 @@ impl<M: ChatModel> Agent<M> {
             )
         })?;
         self.mcp.queue(name, config);
-        if !self.mcp_enabled {
-            return Ok(format!(
-                "Servidor MCP «{name}» guardado. Se conectará al activar MCP con /mcp on."
-            ));
-        }
-        let warnings = self.mcp.connect_pending();
-        self.tools = tool_definitions(&self.mcp, true);
-        Ok(match warnings.first() {
-            Some(warning) => format!("No se pudo conectar a {warning}"),
-            None => format!("Servidor MCP «{name}» añadido."),
-        })
+        Ok(format!(
+            "Servidor MCP «{name}» guardado. Actívalo con /mcp on {name}."
+        ))
     }
 
-    pub fn skills_scope(&self) -> Scope {
-        self.skills_scope
+    pub fn skills_enabled(&self) -> &BTreeSet<String> {
+        &self.skills_enabled
     }
 
-    pub fn set_skills(&mut self, scope: Scope) {
-        self.skills_scope = scope;
+    pub fn set_skills(&mut self, names: BTreeSet<String>) {
+        self.skills_enabled = names;
     }
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
@@ -476,11 +460,9 @@ impl<M: ChatModel> Agent<M> {
     }
 }
 
-fn tool_definitions(mcp: &Mcp, enabled: bool) -> Vec<Value> {
+fn tool_definitions(mcp: &Mcp) -> Vec<Value> {
     let mut tools = vec![bash_tool()];
-    if enabled {
-        tools.extend(mcp.definitions());
-    }
+    tools.extend(mcp.definitions());
     tools
 }
 
@@ -540,11 +522,11 @@ mod tests {
             origin: crate::skills::Origin::Global,
         };
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), vec![skill]);
-        assert_eq!(agent.skills_scope(), Scope::Off);
+        assert!(agent.skills_enabled().is_empty());
         assert!(!agent.prompt().contains("# Skills"));
-        agent.set_skills(Scope::All);
+        agent.set_skills(BTreeSet::from(["demo".to_string()]));
         assert!(agent.prompt().contains("- demo: Haz algo"));
-        agent.set_skills(Scope::Off);
+        agent.set_skills(BTreeSet::new());
         assert!(!agent.prompt().contains("# Skills"));
     }
 

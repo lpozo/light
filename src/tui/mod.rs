@@ -7,7 +7,7 @@ use crate::markdown;
 use crate::models::{Catalog, Choice};
 use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
 use crate::providers;
-use crate::skills::{Scope, Skill};
+use crate::skills::Skill;
 use crate::ui::{ChannelUi, Reply, UiMsg};
 use ratatui::backend::{Backend, ClearType};
 use ratatui::crossterm::event::{
@@ -21,6 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -81,7 +82,7 @@ pub(super) struct Info {
     pub mcp_servers: usize,
     pub mcp_tools: usize,
     pub skills: Vec<Skill>,
-    pub skills_scope: Scope,
+    pub skills_enabled: BTreeSet<String>,
     pub has_providers: bool,
     pub providers_path: String,
     pub inline: bool,
@@ -122,7 +123,7 @@ pub(super) struct App {
     busy: bool,
     cancelling: bool,
     cancel: Arc<AtomicBool>,
-    skills_scope: Scope,
+    skills_enabled: BTreeSet<String>,
     tick: usize,
     scroll: usize,
     view: Cell<View>,
@@ -194,8 +195,8 @@ pub(super) fn spawn_worker(
                 reply,
                 budget: agent.budget(),
                 model: agent.has_providers().then(|| agent.model().to_string()),
-                mcp_servers: agent.mcp_servers().len(),
-                mcp_tools: agent.mcp_tools(),
+                mcp_servers: agent.mcp_counts().0,
+                mcp_tools: agent.mcp_counts().1,
             };
             if events.send(message).is_err() {
                 break;
@@ -226,7 +227,7 @@ impl App {
             busy: false,
             cancelling: false,
             cancel,
-            skills_scope: info.skills_scope,
+            skills_enabled: info.skills_enabled.clone(),
             tick: 0,
             scroll: 0,
             view: Cell::new(View::default()),
