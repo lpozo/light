@@ -103,6 +103,7 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - `/mcp`: lista los servidores MCP y su estado: `pendiente` (configurado, sin lanzar), `activo` o `apagado`.
 - `/mcp on [nombre...]`: lanza y activa servidores para el modelo durante la sesión. Sin nombres activa todos.
 - `/mcp off [nombre...]`: deja de ofrecer sus herramientas al modelo. Sin nombres apaga todos. El proceso sigue vivo hasta cerrar `light`.
+- `/mcp <url> [--token-env VAR]`: añade un servidor MCP remoto (Streamable HTTP) y lo conecta. El nombre sale del host. Si el servidor pide autenticación, indica la variable de entorno con el token; el token no se guarda, solo el nombre de la variable.
 - `/mcp add <nombre> <comando> [args...]`: guarda un servidor en `mcp.json` como pendiente (no admite comillas ni variables de entorno). Actívalo después con `/mcp on <nombre>`.
 - `/provider`: abre el formulario para añadir o sustituir un proveedor.
 - `/help`: muestra los atajos y los comandos.
@@ -132,7 +133,7 @@ Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mism
 }
 ```
 
-Al arrancar no se lanza ningún servidor: todos empiezan pendientes, igual que los skills empiezan desactivados. Con `/mcp on <nombre>` `light` lanza ese servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off <nombre>` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
+Al arrancar no se lanza ningún servidor: todos empiezan pendientes, igual que los skills empiezan desactivados. Con `/mcp on <nombre>` `light` lanza ese servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off <nombre>` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Los servidores remotos usan el transporte Streamable HTTP: se configuran con `"url"` (y `"token_env"` si necesitan token) en lugar de `command`, y `/mcp <url>` lo escribe por ti. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
 
 - Si un servidor no arranca o no responde, se muestra un aviso y el resto sigue funcionando.
 - Solo se usan los resultados de texto. Las imágenes y recursos no se pasan al modelo.

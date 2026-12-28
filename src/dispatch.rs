@@ -14,7 +14,7 @@ use std::error::Error;
 const LIST_LIMIT: usize = 10;
 const MEMORY_USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
 /memory suggest · /memory accept <números>";
-const MCP_USAGE: &str = "Uso: /mcp [on|off [nombre...]] · /mcp add <nombre> <comando> [args...]";
+const MCP_USAGE: &str = "Uso: /mcp [on|off [nombre...]] · /mcp <url> [--token-env VAR] · /mcp add <nombre> <comando> [args...]";
 
 pub enum Action {
     Turn { text: String, message: String },
@@ -250,10 +250,13 @@ fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
                 Err(err) => Reply::Error(err),
             }
         }
+        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+            mcp_url(agent, url, words)
+        }
         Some("add") => match (words.next(), words.next()) {
             (Some(name), Some(command)) => {
-                let config = ServerConfig::new(command, words.map(str::to_string).collect());
-                match agent.add_mcp_server(name, config) {
+                let config = ServerConfig::stdio(command, words.map(str::to_string).collect());
+                match agent.add_mcp_server(name, config, false) {
                     Ok(text) => Reply::Info(text),
                     Err(err) => Reply::Error(err),
                 }
@@ -261,6 +264,22 @@ fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
             _ => Reply::Info(MCP_USAGE.to_string()),
         },
         Some(_) => Reply::Info(MCP_USAGE.to_string()),
+    }
+}
+
+fn mcp_url<'a>(
+    agent: &mut Agent<Client>,
+    url: &str,
+    mut rest: impl Iterator<Item = &'a str>,
+) -> Reply {
+    let token_env = match (rest.next(), rest.next(), rest.next()) {
+        (None, _, _) => None,
+        (Some("--token-env"), Some(name), None) => Some(name.to_string()),
+        _ => return Reply::Info(MCP_USAGE.to_string()),
+    };
+    match agent.add_mcp_url(url, token_env) {
+        Ok(text) => Reply::Info(text),
+        Err(err) => Reply::Error(err),
     }
 }
 
@@ -429,6 +448,17 @@ mod tests {
         let mut agent = agent(&dir);
         let reply = mcp_command(&mut agent, "add fake python3");
         assert!(text(reply).contains("No se guarda"));
+        assert!(agent.mcp_status().is_empty());
+    }
+
+    #[test]
+    fn mcp_url_checks_its_arguments_before_connecting() {
+        let dir = temp_dir("dispatch-mcp-url");
+        let mut agent = agent(&dir);
+        assert!(text(mcp_command(&mut agent, "https://x.test/mcp --token-env")).starts_with("Uso"));
+        assert!(text(mcp_command(&mut agent, "https://x.test/mcp --bogus A")).starts_with("Uso"));
+        assert!(text(mcp_command(&mut agent, "ftp://x.test/mcp")).starts_with("Uso"));
+        assert!(text(mcp_command(&mut agent, "https://x.test/mcp")).contains("No se guarda"));
         assert!(agent.mcp_status().is_empty());
     }
 

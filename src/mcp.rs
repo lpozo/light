@@ -1,4 +1,6 @@
 use crate::paths;
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -23,22 +25,48 @@ struct ConfigFile {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub struct ServerConfig {
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    env: HashMap<String, String>,
+#[serde(untagged)]
+pub enum ServerConfig {
+    Stdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: HashMap<String, String>,
+    },
+    Http {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_env: Option<String>,
+    },
 }
 
 impl ServerConfig {
-    pub fn new(command: &str, args: Vec<String>) -> Self {
-        Self {
+    pub fn stdio(command: &str, args: Vec<String>) -> Self {
+        Self::Stdio {
             command: command.to_string(),
             args,
             env: HashMap::new(),
         }
     }
+
+    pub fn http(url: &str, token_env: Option<&str>) -> Self {
+        Self::Http {
+            url: url.to_string(),
+            token_env: token_env.map(str::to_string),
+        }
+    }
+}
+
+pub fn host_of(url: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(url).map_err(|err| format!("URL no válida: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("La URL debe ser http o https: {url}"));
+    }
+    parsed
+        .host_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("La URL no tiene servidor: {url}"))
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -77,20 +105,22 @@ pub fn save_server(path: &Path, name: &str, config: &ServerConfig) -> Result<(),
     Ok(())
 }
 
-struct Server {
-    name: String,
-    enabled: bool,
+struct StdioLink {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
     next_id: u64,
 }
 
-impl Server {
-    fn start(name: &str, config: &ServerConfig) -> Result<Self, Box<dyn Error>> {
-        let mut child = Command::new(&config.command)
-            .args(&config.args)
-            .envs(&config.env)
+impl StdioLink {
+    fn spawn(
+        command: &str,
+        args: &[String],
+        env: &HashMap<String, String>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut child = Command::new(command)
+            .args(args)
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -106,25 +136,12 @@ impl Server {
                 }
             }
         });
-
-        let mut server = Self {
-            name: name.to_string(),
-            enabled: true,
+        Ok(Self {
             child,
             stdin,
             lines,
             next_id: 0,
-        };
-        server.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "light", "version": env!("CARGO_PKG_VERSION") }
-            }),
-        )?;
-        server.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
-        Ok(server)
+        })
     }
 
     fn send(&mut self, message: &Value) -> Result<(), Box<dyn Error>> {
@@ -174,6 +191,181 @@ impl Server {
         }
     }
 
+    fn notify(&mut self, method: &str) -> Result<(), Box<dyn Error>> {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method }))
+    }
+}
+
+impl Drop for StdioLink {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct HttpLink {
+    url: String,
+    token: Option<String>,
+    session: Option<String>,
+    client: reqwest::blocking::Client,
+    next_id: u64,
+}
+
+impl HttpLink {
+    fn new(url: &str, token_env: Option<&str>) -> Result<Self, Box<dyn Error>> {
+        let token = match token_env {
+            Some(name) => {
+                Some(env::var(name).map_err(|_| format!("la variable {name} no está definida"))?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            url: url.to_string(),
+            token,
+            session: None,
+            client: reqwest::blocking::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()?,
+            next_id: 0,
+        })
+    }
+
+    fn post(&mut self, message: &Value) -> Result<reqwest::blocking::Response, Box<dyn Error>> {
+        let mut request = self
+            .client
+            .post(&self.url)
+            .header(ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+            .json(message);
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(session) = &self.session {
+            request = request.header("MCP-Session-Id", session);
+        }
+        let response = request.send()?;
+        if let Some(session) = response.headers().get("mcp-session-id") {
+            self.session = Some(session.to_str()?.to_string());
+        }
+        match response.status() {
+            StatusCode::UNAUTHORIZED => Err(match self.token {
+                Some(_) => "autenticación rechazada (401): revisa el token".into(),
+                None => {
+                    "el servidor pide autenticación (401): añade --token-env con una variable que tenga el token"
+                        .into()
+                }
+            }),
+            status if status.is_success() => Ok(response),
+            status => Err(format!("HTTP {status}").into()),
+        }
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, Box<dyn Error>> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let response =
+            self.post(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
+        let streamed = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+        let message = if streamed {
+            read_event_response(BufReader::new(response), id)?
+        } else {
+            response.json::<Value>()?
+        };
+        if let Some(error) = message.get("error") {
+            return Err(format!("{method}: {error}").into());
+        }
+        Ok(message["result"].clone())
+    }
+
+    fn notify(&mut self, method: &str) -> Result<(), Box<dyn Error>> {
+        self.post(&json!({ "jsonrpc": "2.0", "method": method }))?;
+        Ok(())
+    }
+}
+
+fn read_event_response(reader: impl BufRead, id: u64) -> Result<Value, Box<dyn Error>> {
+    let mut data = String::new();
+    for line in reader.lines() {
+        let line = line?;
+        if let Some(text) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(text.strip_prefix(' ').unwrap_or(text));
+        } else if line.is_empty() {
+            if let Some(message) = response_with_id(&data, id) {
+                return Ok(message);
+            }
+            data.clear();
+        }
+    }
+    response_with_id(&data, id).ok_or_else(|| "el stream terminó sin respuesta".into())
+}
+
+fn response_with_id(data: &str, id: u64) -> Option<Value> {
+    serde_json::from_str::<Value>(data)
+        .ok()
+        .filter(|message| message["id"] == json!(id))
+}
+
+enum Link {
+    Stdio(StdioLink),
+    Http(HttpLink),
+}
+
+impl Link {
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, Box<dyn Error>> {
+        match self {
+            Self::Stdio(link) => link.request(method, params),
+            Self::Http(link) => link.request(method, params),
+        }
+    }
+
+    fn notify(&mut self, method: &str) -> Result<(), Box<dyn Error>> {
+        match self {
+            Self::Stdio(link) => link.notify(method),
+            Self::Http(link) => link.notify(method),
+        }
+    }
+}
+
+struct Server {
+    name: String,
+    enabled: bool,
+    link: Link,
+}
+
+impl Server {
+    fn start(name: &str, config: &ServerConfig) -> Result<Self, Box<dyn Error>> {
+        let link = match config {
+            ServerConfig::Stdio { command, args, env } => {
+                Link::Stdio(StdioLink::spawn(command, args, env)?)
+            }
+            ServerConfig::Http { url, token_env } => {
+                Link::Http(HttpLink::new(url, token_env.as_deref())?)
+            }
+        };
+        let mut server = Self {
+            name: name.to_string(),
+            enabled: true,
+            link,
+        };
+        server.link.request(
+            "initialize",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": { "name": "light", "version": env!("CARGO_PKG_VERSION") }
+            }),
+        )?;
+        server.link.notify("notifications/initialized")?;
+        Ok(server)
+    }
+
     fn list_tools(&mut self) -> Result<Vec<Value>, Box<dyn Error>> {
         let mut tools = Vec::new();
         let mut cursor: Option<String> = None;
@@ -182,7 +374,7 @@ impl Server {
                 Some(cursor) => json!({ "cursor": cursor }),
                 None => json!({}),
             };
-            let result = self.request("tools/list", params)?;
+            let result = self.link.request("tools/list", params)?;
             tools.extend(result["tools"].as_array().cloned().unwrap_or_default());
             match result["nextCursor"].as_str() {
                 Some(next) => cursor = Some(next.to_string()),
@@ -192,7 +384,7 @@ impl Server {
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String, Box<dyn Error>> {
-        let result = self.request(
+        let result = self.link.request(
             "tools/call",
             json!({ "name": name, "arguments": arguments }),
         )?;
@@ -211,13 +403,6 @@ impl Server {
         } else {
             Ok(text)
         }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -253,6 +438,10 @@ impl Mcp {
 
     pub fn queue(&mut self, name: &str, config: ServerConfig) {
         self.pending.insert(name.to_string(), config);
+    }
+
+    pub fn forget(&mut self, name: &str) {
+        self.pending.remove(name);
     }
 
     pub fn knows(&self, name: &str) -> bool {
@@ -442,19 +631,76 @@ fn exposed_name(server: &str, tool: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
 
     fn fixture_config() -> BTreeMap<String, ServerConfig> {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
         let mut config = BTreeMap::new();
         config.insert(
             "fake".to_string(),
-            ServerConfig {
-                command: "python3".to_string(),
-                args: vec![script.to_string()],
-                env: HashMap::new(),
-            },
+            ServerConfig::stdio("python3", vec![script.to_string()]),
         );
         config
+    }
+
+    type Reply = (&'static str, &'static str, String);
+
+    fn serve(handler: fn(&Value) -> Reply) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                let (status, content_type, reply) = handler(&request);
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nMcp-Session-Id: test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    reply.len()
+                );
+                let _ = stream.write_all(format!("{head}{reply}").as_bytes());
+            }
+        });
+        url
+    }
+
+    fn streamable_server(request: &Value) -> Reply {
+        let id = request["id"].clone();
+        match request["method"].as_str().unwrap_or_default() {
+            "initialize" => (
+                "200 OK",
+                "application/json",
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "serverInfo": { "name": "web", "version": "1" } } }).to_string(),
+            ),
+            "notifications/initialized" => ("202 Accepted", "text/plain", String::new()),
+            "tools/list" => (
+                "200 OK",
+                "application/json",
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": [{ "name": "ping", "description": "Responde pong", "inputSchema": { "type": "object", "properties": {} } }] } }).to_string(),
+            ),
+            _ => (
+                "200 OK",
+                "text/event-stream",
+                format!(
+                    "event: message\ndata: {}\n\n",
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": "pong" }] } })
+                ),
+            ),
+        }
     }
 
     #[test]
@@ -506,17 +752,43 @@ mod tests {
         let mut config = BTreeMap::new();
         config.insert(
             "missing".to_string(),
-            ServerConfig {
-                command: "light-no-such-binary".to_string(),
-                args: Vec::new(),
-                env: HashMap::new(),
-            },
+            ServerConfig::stdio("light-no-such-binary", Vec::new()),
         );
         let mut mcp = Mcp::with_config(config);
         let warnings = mcp.enable(&[]).unwrap();
         assert_eq!(mcp.server_count(), 0);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].starts_with("missing:"));
+    }
+
+    #[test]
+    fn serves_tools_over_streamable_http() {
+        let url = serve(streamable_server);
+        let mut config = BTreeMap::new();
+        config.insert("web".to_string(), ServerConfig::http(&url, None));
+        let mut mcp = Mcp::with_config(config);
+        let warnings = mcp.enable(&[]).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(mcp.has("mcp__web__ping"));
+        assert_eq!(mcp.call("mcp__web__ping", json!({})), "pong");
+    }
+
+    #[test]
+    fn asks_for_a_token_when_the_http_server_requires_auth() {
+        let url = serve(|_| ("401 Unauthorized", "text/plain", String::new()));
+        let mut config = BTreeMap::new();
+        config.insert("secure".to_string(), ServerConfig::http(&url, None));
+        let mut mcp = Mcp::with_config(config);
+        let warnings = mcp.enable(&[]).unwrap();
+        assert!(warnings[0].contains("--token-env"), "{warnings:?}");
+    }
+
+    #[test]
+    fn http_servers_need_their_token_variable_to_exist() {
+        assert!(
+            HttpLink::new("http://127.0.0.1:9/mcp", Some("LIGHT_TEST_NO_SUCH_TOKEN"))
+                .is_err_and(|err| err.to_string().contains("no está definida"))
+        );
     }
 
     #[test]
@@ -532,7 +804,7 @@ mod tests {
         save_server(
             &path,
             "b",
-            &ServerConfig::new("npx", vec!["-y".to_string()]),
+            &ServerConfig::stdio("npx", vec!["-y".to_string()]),
         )
         .unwrap();
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -542,6 +814,35 @@ mod tests {
         assert_eq!(saved["mcpServers"]["b"]["args"], json!(["-y"]));
         assert_eq!(read_config(&path).unwrap().len(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_http_servers_with_the_variable_name_not_the_token() {
+        let dir = crate::testing::temp_dir("mcp-save-http");
+        let path = dir.join("mcp.json");
+        fs::create_dir_all(&dir).unwrap();
+        save_server(
+            &path,
+            "web",
+            &ServerConfig::http("https://x.test/mcp", Some("X_TOKEN")),
+        )
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"token_env\": \"X_TOKEN\""));
+        assert!(!text.contains("command"));
+        let config = read_config(&path).unwrap();
+        assert!(matches!(config["web"], ServerConfig::Http { .. }));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn host_of_accepts_only_http_urls() {
+        assert_eq!(
+            host_of("https://mcp.example.com/mcp").unwrap(),
+            "mcp.example.com"
+        );
+        assert!(host_of("ftp://example.com").is_err());
+        assert!(host_of("no es una url").is_err());
     }
 
     #[test]
