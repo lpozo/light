@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("mcp: configuración inválida: {err}");
         BTreeMap::new()
     });
-    let (mcp, warnings) = mcp::Mcp::connect(&config);
+    let mcp = mcp::Mcp::with_config(config);
     let context_limit = env::var("LIGHT_CTX_LIMIT")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -76,7 +76,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         session_dir: session.dir().display().to_string(),
         mcp_servers: mcp.server_count(),
         mcp_tools: mcp.tool_count(),
-        warnings,
         skills: skills.clone(),
         skills_scope,
         has_providers,
@@ -87,6 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     agent.set_skills(skills_scope);
     agent.set_store(conversation::default_dir());
     agent.set_memory_file(memory::default_path());
+    agent.set_mcp_config(mcp::config_path());
 
     if plain {
         run_plain(agent, info)?;
@@ -126,15 +126,6 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
         println!(
             "Sin proveedores configurados. Añádelos desde la TUI (/provider) o edita {}.",
             info.providers_path
-        );
-    }
-    for warning in &info.warnings {
-        eprintln!("mcp: no se pudo conectar a {warning}");
-    }
-    if info.mcp_servers > 0 {
-        println!(
-            "mcp: {} servidor(es), {} herramienta(s)",
-            info.mcp_servers, info.mcp_tools
         );
     }
     println!("/exit para salir\n");

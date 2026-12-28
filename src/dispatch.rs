@@ -3,6 +3,7 @@ use crate::client::Client;
 use crate::commands::{self, Command};
 use crate::conversation;
 use crate::error::Cancelled;
+use crate::mcp::ServerConfig;
 use crate::memory::Memory;
 use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
@@ -13,6 +14,7 @@ use std::error::Error;
 const LIST_LIMIT: usize = 10;
 const MEMORY_USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
 /memory suggest · /memory accept <números>";
+const MCP_USAGE: &str = "Uso: /mcp [list|on|off] · /mcp add <nombre> <comando> [args...]";
 
 pub enum Action {
     Turn { text: String, message: String },
@@ -112,6 +114,7 @@ fn command_reply(agent: &mut Agent<Client>, command: Command, ui: &mut dyn Ui) -
         Command::Model(args) => Reply::Info(agent.model_command(&args)),
         Command::Memory(args) => memory_command(agent, &args),
         Command::MemorySuggest => memory_suggest(agent),
+        Command::Mcp(args) => mcp_command(agent, &args),
         Command::Unknown(other) => {
             Reply::Error(format!("Comando desconocido: {other}. Prueba /help."))
         }
@@ -222,6 +225,64 @@ fn memory_suggest(agent: &mut Agent<Client>) -> Reply {
     }
 }
 
+fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
+    let mut words = args.split_whitespace();
+    match words.next() {
+        None | Some("list") => Reply::Info(mcp_status(agent)),
+        Some("on") => {
+            let warnings = agent.set_mcp(true);
+            let mut text = format!(
+                "MCP activado: {} servidor(es), {} herramienta(s).",
+                agent.mcp_servers().len(),
+                agent.mcp_tools()
+            );
+            for warning in warnings {
+                text.push_str(&format!("\n  no se pudo conectar a {warning}"));
+            }
+            Reply::Info(text)
+        }
+        Some("off") => {
+            agent.set_mcp(false);
+            Reply::Info("MCP desactivado para el modelo.".to_string())
+        }
+        Some("add") => match (words.next(), words.next()) {
+            (Some(name), Some(command)) => {
+                let config = ServerConfig::new(command, words.map(str::to_string).collect());
+                match agent.add_mcp_server(name, config) {
+                    Ok(text) => Reply::Info(text),
+                    Err(err) => Reply::Error(err),
+                }
+            }
+            _ => Reply::Info(MCP_USAGE.to_string()),
+        },
+        Some(_) => Reply::Info(MCP_USAGE.to_string()),
+    }
+}
+
+fn mcp_status(agent: &Agent<Client>) -> String {
+    let state = if agent.mcp_enabled() {
+        "activado"
+    } else {
+        "desactivado"
+    };
+    let mut lines = vec![format!(
+        "MCP para el modelo: {state}. Cambia con /mcp on o /mcp off."
+    )];
+    for (name, tools) in agent.mcp_servers() {
+        lines.push(format!("  {name}  ({tools} herramienta(s))"));
+    }
+    for name in agent.mcp_pending() {
+        lines.push(format!("  {name}  (pendiente, se conecta con /mcp on)"));
+    }
+    if lines.len() == 1 {
+        lines.push(
+            "No hay servidores MCP. Añade uno con /mcp add <nombre> <comando> [args...]."
+                .to_string(),
+        );
+    }
+    lines.join("\n")
+}
+
 fn list_memory(memory: &Memory) -> String {
     let facts = memory.facts();
     if facts.is_empty() {
@@ -245,7 +306,7 @@ fn numbered(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::Mcp;
+    use crate::mcp::{self, Mcp};
     use crate::memory;
     use crate::session::Session;
     use crate::testing::temp_dir;
@@ -313,6 +374,62 @@ mod tests {
         let dir = temp_dir("dispatch-suggest");
         let mut agent = agent(&dir);
         assert!(text(memory_suggest(&mut agent)).contains("No hay conversación"));
+    }
+
+    #[test]
+    fn mcp_add_saves_and_queues_until_mcp_is_turned_on() {
+        let dir = temp_dir("dispatch-mcp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("mcp.json");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
+        let mut agent = agent(&dir);
+        agent.set_mcp_config(Some(config_path.clone()));
+        assert!(text(mcp_command(&mut agent, "add fake")).starts_with("Uso"));
+        assert!(
+            text(mcp_command(
+                &mut agent,
+                &format!("add fake python3 {script}")
+            ))
+            .contains("guardado")
+        );
+        assert_eq!(agent.mcp_pending(), ["fake"]);
+        assert!(agent.mcp_servers().is_empty());
+        assert!(mcp::read_config(&config_path).unwrap().contains_key("fake"));
+        assert!(text(mcp_command(&mut agent, "")).contains("pendiente"));
+        assert!(
+            text(mcp_command(
+                &mut agent,
+                &format!("add fake python3 {script}")
+            ))
+            .contains("Ya hay")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mcp_on_connects_the_pending_servers_and_off_hides_them() {
+        let dir = temp_dir("dispatch-mcp-on");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
+        let mut agent = agent(&dir);
+        agent.set_mcp_config(Some(dir.join("mcp.json")));
+        mcp_command(&mut agent, &format!("add fake python3 {script}"));
+        assert!(text(mcp_command(&mut agent, "on")).contains("activado"));
+        assert!(agent.mcp_enabled());
+        assert_eq!(agent.mcp_servers()[0].0, "fake");
+        assert!(agent.mcp_pending().is_empty());
+        assert!(text(mcp_command(&mut agent, "off")).contains("desactivado"));
+        assert!(!agent.mcp_enabled());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mcp_add_without_a_config_file_is_refused() {
+        let dir = temp_dir("dispatch-mcp-none");
+        let mut agent = agent(&dir);
+        let reply = mcp_command(&mut agent, "add fake python3");
+        assert!(text(reply).contains("No se guarda"));
+        assert!(agent.mcp_pending().is_empty());
     }
 
     #[test]

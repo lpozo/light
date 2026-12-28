@@ -18,7 +18,6 @@ fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
         session_dir: "/tmp/test".to_string(),
         mcp_servers: 0,
         mcp_tools: 0,
-        warnings: Vec::new(),
         skills: Vec::new(),
         skills_scope: Scope::Off,
         has_providers,

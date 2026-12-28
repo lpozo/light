@@ -4,7 +4,7 @@ use crate::context::{Context, SUMMARY_PREFIX};
 use crate::conversation::{self, Message, Store, Summary};
 use crate::error::Cancelled;
 use crate::journal::Event;
-use crate::mcp::Mcp;
+use crate::mcp::{self, Mcp, ServerConfig};
 use crate::memory::Memory;
 use crate::models;
 use crate::providers::ProviderConfig;
@@ -63,6 +63,8 @@ pub struct Agent<M: ChatModel = Client> {
     started: Instant,
     spend: f64,
     mcp: Mcp,
+    mcp_config: Option<PathBuf>,
+    mcp_enabled: bool,
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
     skills: Vec<Skill>,
@@ -109,8 +111,7 @@ impl<M: ChatModel> Agent<M> {
         mcp: Mcp,
         skills: Vec<Skill>,
     ) -> Self {
-        let mut tools = vec![bash_tool()];
-        tools.extend(mcp.definitions());
+        let tools = tool_definitions(&mcp, false);
         Self {
             model,
             session,
@@ -120,6 +121,8 @@ impl<M: ChatModel> Agent<M> {
             started: Instant::now(),
             spend: 0.0,
             mcp,
+            mcp_config: None,
+            mcp_enabled: false,
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
             skills,
@@ -179,6 +182,65 @@ impl<M: ChatModel> Agent<M> {
 
     pub fn set_store(&mut self, dir: Option<PathBuf>) {
         self.store = Store::new(dir);
+    }
+
+    pub fn set_mcp_config(&mut self, path: Option<PathBuf>) {
+        self.mcp_config = path;
+    }
+
+    pub fn mcp_enabled(&self) -> bool {
+        self.mcp_enabled
+    }
+
+    pub fn set_mcp(&mut self, enabled: bool) -> Vec<String> {
+        self.mcp_enabled = enabled;
+        let warnings = if enabled {
+            self.mcp.connect_pending()
+        } else {
+            Vec::new()
+        };
+        self.tools = tool_definitions(&self.mcp, enabled);
+        warnings
+    }
+
+    pub fn mcp_servers(&self) -> Vec<(&str, usize)> {
+        self.mcp.servers()
+    }
+
+    pub fn mcp_pending(&self) -> Vec<&str> {
+        self.mcp.pending_names()
+    }
+
+    pub fn mcp_tools(&self) -> usize {
+        self.mcp.tool_count()
+    }
+
+    pub fn add_mcp_server(&mut self, name: &str, config: ServerConfig) -> Result<String, String> {
+        let Some(path) = self.mcp_config.clone() else {
+            return Err("No se guarda la configuración de MCP.".to_string());
+        };
+        let saved = mcp::read_config(&path).map_err(|err| err.to_string())?;
+        if saved.contains_key(name) || self.mcp.knows(name) {
+            return Err(format!("Ya hay un servidor MCP «{name}»."));
+        }
+        mcp::save_server(&path, name, &config).map_err(|err| {
+            format!(
+                "No se pudo guardar el servidor en {}: {err}",
+                path.display()
+            )
+        })?;
+        self.mcp.queue(name, config);
+        if !self.mcp_enabled {
+            return Ok(format!(
+                "Servidor MCP «{name}» guardado. Se conectará al activar MCP con /mcp on."
+            ));
+        }
+        let warnings = self.mcp.connect_pending();
+        self.tools = tool_definitions(&self.mcp, true);
+        Ok(match warnings.first() {
+            Some(warning) => format!("No se pudo conectar a {warning}"),
+            None => format!("Servidor MCP «{name}» añadido."),
+        })
     }
 
     pub fn skills_scope(&self) -> Scope {
@@ -412,6 +474,14 @@ impl<M: ChatModel> Agent<M> {
         }
         self.mcp.call(name, arguments)
     }
+}
+
+fn tool_definitions(mcp: &Mcp, enabled: bool) -> Vec<Value> {
+    let mut tools = vec![bash_tool()];
+    if enabled {
+        tools.extend(mcp.definitions());
+    }
+    tools
 }
 
 fn parse_suggestions(text: &str) -> Vec<String> {
