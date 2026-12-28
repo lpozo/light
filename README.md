@@ -11,7 +11,7 @@ Harness mínimo de asistente personal para la terminal, escrito en Rust.
 
 ```sh
 cargo run                       # arranca la interfaz de terminal (TUI)
-cargo run -- --yes              # igual, sin pedir confirmación para bash ni MCP
+cargo run -- --yes              # igual, sin pedir confirmación para bash ni MCP (también -y)
 cargo run -- --plain            # REPL sencillo, sin pantalla completa
 cargo run -- --skills           # arranca con todos los skills activados para el modelo
 cargo run -- --skills=local     # arranca solo con los skills locales (también: global)
@@ -63,7 +63,7 @@ Al arrancar, la transcripción empieza con una cabecera: la marca de light, la v
 
 Con `LIGHT_TUI=inline` la TUI no ocupa la pantalla: se dibuja al pie, los mensajes terminados se escriben en el historial del terminal (con su scroll y su búsqueda nativos) y no hay scroll interno, búsqueda ni captura del ratón. Ctrl+L, `/clear` y `/new` limpian solo lo visible.
 
-Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+L y Ctrl+C):
+Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+T, Ctrl+L y Ctrl+C):
 
 | Tecla | Acción |
 | --- | --- |
@@ -186,7 +186,7 @@ El coste viene del campo `usage.cost` que devuelve OpenRouter; con Ollama el cos
 
 ### Sesiones
 
-Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`. La sesión es solo el estado de trabajo de la ejecución; lo que dura entre ejecuciones son las conversaciones.
+Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<tiempo>-<contador>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`. La sesión es solo el estado de trabajo de la ejecución; lo que dura entre ejecuciones son las conversaciones.
 
 ### Conversaciones
 
