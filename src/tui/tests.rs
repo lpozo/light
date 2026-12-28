@@ -1,0 +1,448 @@
+use super::*;
+use ratatui::crossterm::event::MouseEvent;
+use std::env;
+use std::fs;
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+fn app() -> (App, Receiver<Action>, Sender<UiMsg>) {
+    app_with(true)
+}
+
+fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
+    let (requests_tx, requests_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+    let info = Info {
+        model: "test".to_string(),
+        session_dir: "/tmp/test".to_string(),
+        mcp_servers: 0,
+        mcp_tools: 0,
+        warnings: Vec::new(),
+        skills: Vec::new(),
+        skills_scope: Scope::Off,
+        has_providers,
+        providers_path: "/no/existe/providers.json".to_string(),
+        inline: false,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    (
+        App::new(info, requests_tx, events_rx, cancel),
+        requests_rx,
+        events_tx,
+    )
+}
+
+fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+    app.on_key(KeyEvent::new(code, modifiers));
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+}
+
+#[test]
+fn enter_sends_the_message_and_ctrl_j_adds_a_newline() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "hola");
+    press(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
+    type_text(&mut app, "mundo");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    match requests.try_recv() {
+        Ok(Action::Turn { message, .. }) => assert_eq!(message, "hola\nmundo"),
+        _ => panic!("expected a turn request"),
+    }
+    assert!(app.busy);
+    assert_eq!(app.composer_text(), "");
+}
+
+#[test]
+fn slash_commands_do_not_reach_the_agent() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/exit");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.should_quit);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn history_recalls_previous_messages() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "uno");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    app.busy = false;
+    type_text(&mut app, "dos");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    app.busy = false;
+    press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "dos");
+    press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "uno");
+    press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "dos");
+}
+
+#[test]
+fn approval_answers_with_y_or_n() {
+    let (mut app, _requests, events) = app();
+    let (reply, answer) = mpsc::channel();
+    events
+        .send(UiMsg::Approval {
+            label: "rm -rf x".to_string(),
+            reply,
+        })
+        .unwrap();
+    app.drain_events();
+    assert!(app.approval.is_some());
+    press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE);
+    assert_eq!(answer.try_recv(), Ok(false));
+    assert!(app.approval.is_none());
+}
+
+#[test]
+fn provider_form_opens_from_the_command_and_closes_with_esc() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/provider");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.provider_form.is_some());
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(app.provider_form.is_none());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn provider_form_sends_the_provider_when_the_last_field_is_confirmed() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/provider");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "ollama");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "http://localhost:11434/v1");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "qwen3.5:latest");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.provider_form.is_none());
+    match requests.try_recv() {
+        Ok(Action::AddProvider(config)) => {
+            assert_eq!(config.name, "ollama");
+            assert_eq!(config.model, "qwen3.5:latest");
+            assert_eq!(config.api_key_env, None);
+        }
+        _ => panic!("se esperaba AddProvider"),
+    }
+}
+
+#[test]
+fn invalid_provider_keeps_the_form_open_with_the_reason() {
+    let (mut app, requests, _events) = app();
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "/provider");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "ollama");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    let form = app
+        .provider_form
+        .as_ref()
+        .expect("el formulario sigue abierto");
+    assert_eq!(
+        form.error.as_deref(),
+        Some("La URL base debe empezar por http:// o https://.")
+    );
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn provider_form_loads_the_stored_provider_when_its_name_is_left() {
+    let (mut app, _requests, _events) = app();
+    let dir = env::temp_dir().join(format!("light-tui-provider-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("providers.json");
+    fs::write(
+        &path,
+        r#"{"providers":{"Ollama":{"base_url":"http://localhost:11434/v1","model":"qwen3.5:latest"}}}"#,
+    )
+    .unwrap();
+    app.info.providers_path = path.display().to_string();
+    type_text(&mut app, "/provider");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    type_text(&mut app, "ollama");
+    press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+    let form = app
+        .provider_form
+        .as_ref()
+        .expect("el formulario está abierto");
+    assert_eq!(form.value(1), "http://localhost:11434/v1");
+    assert_eq!(form.value(2), "qwen3.5:latest");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn without_providers_the_form_opens_at_start() {
+    let (app, _requests, _events) = app_with(false);
+    assert!(app.provider_form.is_some());
+}
+
+#[test]
+fn provider_form_is_drawn_with_its_fields_and_key_hint() {
+    let (app, _requests, _events) = app_with(false);
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains("nuevo proveedor"));
+    assert!(screen.contains("Variable de la clave"));
+    assert!(screen.contains("Esc cancelar"));
+}
+
+fn long_transcript() -> App {
+    let (mut app, _requests, _events) = app();
+    for n in 0..40 {
+        app.push(Kind::Info, format!("línea {n}"));
+    }
+    draw(&app);
+    app
+}
+
+fn draw(app: &App) {
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+}
+
+#[test]
+fn the_wheel_scrolls_the_transcript() {
+    let mut app = long_transcript();
+    let wheel = |kind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    app.on_event(wheel(MouseEventKind::ScrollUp));
+    assert_eq!(app.scroll, WHEEL_LINES);
+    app.on_event(wheel(MouseEventKind::ScrollDown));
+    app.on_event(wheel(MouseEventKind::ScrollDown));
+    assert_eq!(app.scroll, 0);
+}
+
+#[test]
+fn scrolling_stops_at_the_ends_and_ctrl_end_returns_to_the_bottom() {
+    let mut app = long_transcript();
+    let max = app.view.get().max_scroll;
+    assert!(max > 0);
+    press(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    assert_eq!(app.scroll, max);
+    press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+    assert_eq!(app.scroll, max);
+    press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    assert_eq!(app.scroll, 0);
+}
+
+#[test]
+fn scrolled_view_shows_the_position_and_how_to_return() {
+    let mut app = long_transcript();
+    press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+    let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains("líneas arriba"));
+    assert!(!screen.contains("Ctrl+End"));
+}
+
+#[test]
+fn new_output_keeps_a_scrolled_view_on_the_same_lines() {
+    let mut app = long_transcript();
+    press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+    let scrolled = app.scroll;
+    let before = app.line_count();
+    app.push(Kind::Info, "nueva línea");
+    app.keep_position(before);
+    assert_eq!(app.scroll, scrolled + (app.line_count() - before));
+    assert!(app.scroll > scrolled);
+}
+
+#[test]
+fn search_jumps_to_the_match_and_cycles_through_matches() {
+    let mut app = long_transcript();
+    press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    type_text(&mut app, "línea 5");
+    let search = app.search.as_ref().unwrap();
+    assert_eq!(search.matches.len(), 1);
+    let line = search.matches[0];
+    let total = app.line_count();
+    let height = app.view.get().height;
+    let end = total - app.scroll;
+    assert!(end - height <= line && line < end);
+
+    for _ in 0..7 {
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+    }
+    type_text(&mut app, "1");
+    let matches = app.search.as_ref().unwrap().matches.len();
+    assert!(matches > 1);
+    assert_eq!(app.search.as_ref().unwrap().current, matches - 1);
+    press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+    assert_eq!(app.search.as_ref().unwrap().current, matches - 2);
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(app.search.is_none());
+}
+
+#[test]
+fn search_without_matches_says_so() {
+    let mut app = long_transcript();
+    press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    type_text(&mut app, "zzz");
+    assert!(app.search_hint().contains("sin coincidencias"));
+}
+
+#[test]
+fn only_finished_entries_are_flushed_to_the_scrollback() {
+    let (mut app, _requests, _events) = app();
+    app.push(Kind::User, "hola");
+    app.push(Kind::Assistant, "respuesta");
+    app.push(Kind::Streaming, "parcial");
+    assert_eq!(app.flushable_end(), 2);
+    app.finish_streaming();
+    assert_eq!(app.flushable_end(), 3);
+    app.push(Kind::Tool { output: None }, "$ ls");
+    assert_eq!(app.flushable_end(), 3);
+    app.push(Kind::Info, "siguiente");
+    assert_eq!(app.flushable_end(), 5);
+}
+
+#[test]
+fn inline_clearing_forgets_the_flushed_entries() {
+    let (mut app, _requests, _events) = app();
+    app.inline = true;
+    app.push(Kind::Info, "algo");
+    app.flushed = app.entries.len();
+    app.clear_screen();
+    assert!(app.entries.is_empty());
+    assert_eq!(app.flushed, 0);
+    assert!(app.wipe);
+}
+
+#[test]
+fn new_output_follows_the_bottom_when_not_scrolled() {
+    let mut app = long_transcript();
+    let before = app.line_count();
+    app.push(Kind::Info, "nueva línea");
+    app.keep_position(before);
+    assert_eq!(app.scroll, 0);
+}
+
+#[test]
+fn tool_output_collapses_until_expanded() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(UiMsg::ToolCall("$ seq 20".to_string()))
+        .unwrap();
+    let output: String = (1..=20).map(|n| format!("{n}\n")).collect();
+    events.send(UiMsg::ToolOutput(output)).unwrap();
+    app.drain_events();
+    let collapsed = app.transcript_lines(80).len();
+    press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+    let expanded = app.transcript_lines(80).len();
+    assert!(expanded > collapsed);
+}
+
+#[test]
+fn composer_layout_tracks_the_cursor_across_wrapped_rows() {
+    let text: Vec<char> = "abcdef".chars().collect();
+    let (rows, row, col) = layout_composer(&text, 4, 3);
+    assert_eq!(rows, ["abc", "def"]);
+    assert_eq!((row, col), (1, 1));
+}
+
+#[test]
+fn renders_status_bar_and_hints() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "hola");
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains("light · test"));
+    assert!(!screen.contains("Enter enviar"));
+    assert!(screen.contains("hola"));
+}
+
+#[test]
+fn tab_completes_the_selected_slash_command() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/he");
+    press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "/help ");
+}
+
+#[test]
+fn enter_completes_an_incomplete_command_and_submits_an_exact_one() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/he");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "/help ");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.composer_text().is_empty());
+    assert!(app.entries.last().unwrap().text.contains("Atajos"));
+}
+
+#[test]
+fn up_and_down_choose_among_the_suggestions() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/");
+    press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "/resume ");
+}
+
+#[test]
+fn esc_closes_the_suggestions_until_the_text_changes() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/");
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(app.suggestions().is_empty());
+    assert!(!app.cancel.load(Ordering::SeqCst));
+    type_text(&mut app, "mo");
+    assert_eq!(app.suggestions().len(), 1);
+}
+
+#[test]
+fn no_suggestions_once_the_command_has_arguments() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/model ");
+    assert!(app.suggestions().is_empty());
+}
+
+#[test]
+fn the_shortcuts_are_listed_by_help() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/help");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    let help = &app.entries.last().unwrap().text;
+    assert!(help.contains("Ctrl+End"));
+    assert!(help.contains("Ctrl+F"));
+    assert!(help.contains("/exit"));
+}
