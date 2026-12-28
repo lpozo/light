@@ -17,6 +17,7 @@ mod provider_form;
 mod providers;
 mod session;
 mod skills;
+mod stream;
 mod text;
 mod tools;
 mod tui;

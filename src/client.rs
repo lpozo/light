@@ -1,13 +1,12 @@
-use crate::error::Cancelled;
 use crate::providers::{self, ProviderConfig};
+use crate::stream::read_stream;
 use reqwest::blocking::RequestBuilder;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufReader};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 enum Auth {
@@ -128,10 +127,6 @@ impl Client {
     }
 
     pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
-        if let Some(path) = &self.config_path {
-            providers::save_provider(path, &config)
-                .map_err(|err| format!("No se pudo guardar {}: {err}", path.display()))?;
-        }
         let name = config.name.clone();
         let model = config.model.clone();
         let provider = Provider::from_config(config);
@@ -182,10 +177,22 @@ impl Client {
         };
         self.active = Some(index);
         self.model = model.to_string();
-        if let Some(path) = &self.state_path {
-            let _ = providers::save_state(path, provider, model);
-        }
         Ok(())
+    }
+
+    pub fn save_provider(&self, config: &ProviderConfig) -> Result<(), String> {
+        let Some(path) = &self.config_path else {
+            return Ok(());
+        };
+        providers::save_provider(path, config)
+            .map_err(|err| format!("No se pudo guardar {}: {err}", path.display()))
+    }
+
+    pub fn save_selection(&self) -> io::Result<()> {
+        let (Some(path), Some(index)) = (&self.state_path, self.active) else {
+            return Ok(());
+        };
+        providers::save_state(path, &self.providers[index].name, &self.model)
     }
 
     pub fn models_of(&self, provider: &str) -> Result<Vec<String>, String> {
@@ -260,176 +267,5 @@ impl ChatModel for Client {
             return Err(format!("HTTP {status}: {text}").into());
         }
         read_stream(BufReader::new(response), cancel, on_text)
-    }
-}
-
-#[derive(Default)]
-struct PartialCall {
-    id: String,
-    name: String,
-    arguments: String,
-}
-
-#[derive(Default)]
-struct Assembler {
-    content: String,
-    calls: BTreeMap<u64, PartialCall>,
-    cost: f64,
-}
-
-impl Assembler {
-    fn push(&mut self, chunk: &Value, on_text: &mut dyn FnMut(&str)) -> Result<(), Box<dyn Error>> {
-        if let Some(error) = chunk.get("error") {
-            return Err(format!("error en el stream: {error}").into());
-        }
-        if let Some(cost) = chunk["usage"]["cost"].as_f64() {
-            self.cost = cost;
-        }
-        let delta = &chunk["choices"][0]["delta"];
-        if let Some(text) = delta["content"].as_str()
-            && !text.is_empty()
-        {
-            self.content.push_str(text);
-            on_text(text);
-        }
-        for item in delta["tool_calls"].as_array().into_iter().flatten() {
-            let call = self
-                .calls
-                .entry(item["index"].as_u64().unwrap_or(0))
-                .or_default();
-            if let Some(id) = item["id"].as_str()
-                && !id.is_empty()
-            {
-                call.id = id.to_string();
-            }
-            if let Some(name) = item["function"]["name"].as_str()
-                && !name.is_empty()
-            {
-                call.name = name.to_string();
-            }
-            if let Some(arguments) = item["function"]["arguments"].as_str() {
-                call.arguments.push_str(arguments);
-            }
-        }
-        Ok(())
-    }
-
-    fn finish(self) -> Reply {
-        let mut message = json!({ "role": "assistant", "content": self.content });
-        if !self.calls.is_empty() {
-            let calls: Vec<Value> = self
-                .calls
-                .into_values()
-                .enumerate()
-                .map(|(index, call)| {
-                    let id = if call.id.is_empty() {
-                        format!("call_{index}")
-                    } else {
-                        call.id
-                    };
-                    let arguments = if call.arguments.is_empty() {
-                        "{}".to_string()
-                    } else {
-                        call.arguments
-                    };
-                    json!({
-                        "id": id,
-                        "type": "function",
-                        "function": { "name": call.name, "arguments": arguments }
-                    })
-                })
-                .collect();
-            message["tool_calls"] = Value::Array(calls);
-        }
-        Reply {
-            message,
-            cost: self.cost,
-        }
-    }
-}
-
-fn read_stream(
-    reader: impl BufRead,
-    cancel: &AtomicBool,
-    on_text: &mut dyn FnMut(&str),
-) -> Result<Reply, Box<dyn Error>> {
-    let mut assembler = Assembler::default();
-    for line in reader.lines() {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(Box::new(Cancelled));
-        }
-        let line = line?;
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data == "[DONE]" {
-            break;
-        }
-        if data.is_empty() {
-            continue;
-        }
-        let chunk: Value = serde_json::from_str(data)?;
-        assembler.push(&chunk, on_text)?;
-    }
-    Ok(assembler.finish())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
-
-    fn parse(sse: &str) -> (Result<Reply, String>, Vec<String>) {
-        let mut deltas = Vec::new();
-        let result = read_stream(sse.as_bytes(), &NOT_CANCELLED, &mut |d| {
-            deltas.push(d.to_string())
-        })
-        .map_err(|err| err.to_string());
-        (result, deltas)
-    }
-
-    #[test]
-    fn stops_reading_when_cancelled() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\n";
-        let cancel = AtomicBool::new(true);
-        let result = read_stream(sse.as_bytes(), &cancel, &mut |_| {});
-        assert!(result.is_err_and(|err| err.is::<Cancelled>()));
-    }
-
-    #[test]
-    fn emits_text_deltas_and_builds_the_message() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hola\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\", mundo\"}}]}\n\n\
-                   data: {\"choices\":[],\"usage\":{\"cost\":0.002}}\n\n\
-                   data: [DONE]\n\n";
-        let (result, deltas) = parse(sse);
-        let reply = result.unwrap();
-        assert_eq!(deltas, ["Hola", ", mundo"]);
-        assert_eq!(reply.message["content"], "Hola, mundo");
-        assert!(reply.message.get("tool_calls").is_none());
-        assert_eq!(reply.cost, 0.002);
-    }
-
-    #[test]
-    fn assembles_tool_calls_split_across_chunks() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"comm\"}}]}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"and\\\":\\\"ls\\\"}\"}}]}}]}\n\n\
-                   data: [DONE]\n\n";
-        let (result, deltas) = parse(sse);
-        let reply = result.unwrap();
-        assert!(deltas.is_empty());
-        let call = &reply.message["tool_calls"][0];
-        assert_eq!(call["id"], "call_a");
-        assert_eq!(call["function"]["name"], "bash");
-        assert_eq!(call["function"]["arguments"], "{\"command\":\"ls\"}");
-    }
-
-    #[test]
-    fn reports_errors_sent_inside_the_stream() {
-        let sse = "data: {\"error\":{\"message\":\"boom\"}}\n\n";
-        let (result, _) = parse(sse);
-        assert!(result.is_err_and(|err| err.contains("boom")));
     }
 }
