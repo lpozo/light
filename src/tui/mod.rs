@@ -76,6 +76,7 @@ const SHORTCUTS: &str = "Atajos:
   Ctrl+F               buscar en la transcripción (fullscreen)
   Esc                  cancela el turno en curso
   Ctrl+O               expandir o contraer salidas de herramientas
+  Ctrl+T               mostrar u ocultar el pensamiento del modelo
   Ctrl+L               limpiar la pantalla
   Ctrl+C               salir";
 
@@ -96,6 +97,7 @@ pub(super) enum Kind {
     User,
     Assistant,
     Streaming,
+    Thinking,
     Tool { output: Option<String> },
     Info,
     Error,
@@ -141,6 +143,7 @@ pub(super) struct App {
     wipe: bool,
     viewport_top: Cell<u16>,
     expand: bool,
+    thinking: bool,
     approval: Option<Approval>,
     picker: Option<Picker>,
     search: Option<Search>,
@@ -247,6 +250,7 @@ impl App {
             wipe: false,
             viewport_top: Cell::new(0),
             expand: false,
+            thinking: false,
             approval: None,
             picker: None,
             search: None,
@@ -334,6 +338,13 @@ impl App {
                         text,
                     }) => text.push_str(&delta),
                     _ => self.push(Kind::Streaming, delta),
+                },
+                UiMsg::ReasoningDelta(delta) => match self.entries.last_mut() {
+                    Some(Entry {
+                        kind: Kind::Thinking,
+                        text,
+                    }) => text.push_str(&delta),
+                    _ => self.push(Kind::Thinking, delta),
                 },
                 UiMsg::ToolCall(label) => {
                     self.finish_streaming();

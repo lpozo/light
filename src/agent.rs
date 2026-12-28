@@ -11,7 +11,7 @@ use crate::providers::ProviderConfig;
 use crate::session::Session;
 use crate::skills::{self, Skill};
 use crate::tools::{bash_tool, run_bash};
-use crate::ui::Ui;
+use crate::ui::{Ui, forward};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -168,9 +168,7 @@ impl<M: ChatModel> Agent<M> {
         messages.extend(self.context.messages());
         messages.push(json!({ "role": "user", "content": SUGGEST_PROMPT }));
 
-        let reply = self
-            .model
-            .chat(&messages, &[], &self.cancel, &mut |_: &str| {})?;
+        let reply = self.model.chat(&messages, &[], &self.cancel, &mut |_| {})?;
         self.spend += reply.cost;
         let text = strip_reasoning(reply.message["content"].as_str().unwrap_or_default());
         let suggestions = parse_suggestions(text);
@@ -377,7 +375,7 @@ impl<M: ChatModel> Agent<M> {
         let reply = self
             .model
             .chat(&messages, &[], &self.cancel, &mut |delta| {
-                ui.text_delta(delta)
+                forward(ui, delta)
             })?;
         self.spend += reply.cost;
         let summary =
@@ -467,7 +465,7 @@ impl<M: ChatModel> Agent<M> {
         let reply = self
             .model
             .chat(&messages, &self.tools, &self.cancel, &mut |delta| {
-                ui.text_delta(delta)
+                forward(ui, delta)
             })?;
         self.spend += reply.cost;
         Ok(reply.message)
@@ -565,6 +563,7 @@ fn is_context_command(command: &str) -> bool {
 mod tests {
     use super::*;
     use crate::client::Reply;
+    use crate::stream::Delta;
     use crate::ui::PlainUi;
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -718,7 +717,7 @@ mod tests {
             _messages: &[Value],
             _tools: &[Value],
             _cancel: &AtomicBool,
-            _on_text: &mut dyn FnMut(&str),
+            _on_delta: &mut dyn FnMut(Delta<'_>),
         ) -> Result<Reply, Box<dyn Error>> {
             let next = self
                 .replies

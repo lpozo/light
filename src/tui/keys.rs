@@ -39,6 +39,7 @@ impl App {
             KeyCode::Esc => self.cancel_turn(),
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
+            KeyCode::Char('t') if ctrl => self.thinking = !self.thinking,
             KeyCode::Char('f') if ctrl && !self.inline => self.search = Some(Search::default()),
             KeyCode::Char('l') if ctrl => self.clear_screen(),
             KeyCode::Char(c) if !ctrl => self.insert(c),

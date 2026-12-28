@@ -76,6 +76,7 @@ Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑�
 | `Ctrl+F` | Buscar en la transcripción: escribes, `Enter` o `↑` va a la coincidencia anterior, `↓` a la siguiente, `Esc` cierra |
 | `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
 | `Ctrl+O` | Expandir o contraer las salidas de herramientas |
+| `Ctrl+T` | Mostrar u ocultar el pensamiento del modelo |
 | `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
 | `Ctrl+C` | Salir |
 
@@ -84,6 +85,8 @@ Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al fi
 Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
 
 Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que pulses `Ctrl+O`.
+
+Si el modelo envía su razonamiento (en el campo `reasoning` / `reasoning_content` del stream, o entre etiquetas `<think>` dentro del texto), aparece como una línea plegada «pensamiento · N líneas»; `Ctrl+T` lo despliega. El razonamiento no se guarda en la conversación ni aparece en `--plain`. Con `LIGHT_TUI=inline` se escribe en el historial cuando termina, así que `Ctrl+T` solo afecta a lo que aún no se ha escrito.
 
 Puedes copiar texto de la transcripción arrastrando el ratón sobre él: al soltar el botón se copia al portapapeles (`pbcopy` en macOS, `wl-copy` o `xclip` en Linux). Las líneas que el ancho de la pantalla ha partido se copian unidas, así que una instrucción sale tal cual. Como light captura el ratón en pantalla completa, la selección nativa del terminal no funciona ahí; con `LIGHT_TUI=inline` sí.
 

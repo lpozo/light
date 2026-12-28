@@ -545,3 +545,30 @@ fn the_startup_banner_shows_the_mark_and_the_version_before_any_message() {
     assert!(screen.contains("light v"), "{screen}");
     assert!(screen.contains("/help para ver los comandos"), "{screen}");
 }
+
+#[test]
+fn reasoning_stays_collapsed_until_ctrl_t_shows_it() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(UiMsg::ReasoningDelta(
+            "primera idea\nsegunda idea".to_string(),
+        ))
+        .unwrap();
+    events
+        .send(UiMsg::TextDelta("Respuesta".to_string()))
+        .unwrap();
+    app.drain_events();
+    draw(&app);
+    let collapsed = app.plain_lines().join("\n");
+    assert!(
+        collapsed.contains("pensamiento · 2 líneas · Ctrl+T muestra"),
+        "{collapsed}"
+    );
+    assert!(!collapsed.contains("primera idea"), "{collapsed}");
+    press(&mut app, KeyCode::Char('t'), KeyModifiers::CONTROL);
+    draw(&app);
+    let expanded = app.plain_lines().join("\n");
+    assert!(expanded.contains("primera idea"), "{expanded}");
+    assert!(expanded.contains("segunda idea"), "{expanded}");
+    assert!(expanded.contains("Respuesta"), "{expanded}");
+}
