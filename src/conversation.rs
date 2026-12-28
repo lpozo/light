@@ -3,6 +3,7 @@ use crate::paths;
 use crate::text;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::error::Error;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -24,6 +25,71 @@ pub struct Summary {
 
 pub fn default_dir() -> Option<PathBuf> {
     paths::home_file(".local/share/light/conversations")
+}
+
+#[derive(Default)]
+pub struct Store {
+    dir: Option<PathBuf>,
+    current: Option<String>,
+}
+
+impl Store {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self { dir, current: None }
+    }
+
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn current_id(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
+    pub fn start_new(&mut self) {
+        self.current = None;
+    }
+
+    pub fn list(&self) -> io::Result<Vec<Summary>> {
+        match &self.dir {
+            Some(dir) => list(dir),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn save(&mut self, mut events: Vec<Event>, budget: Event) -> io::Result<()> {
+        let Some(dir) = self.dir.clone() else {
+            return Ok(());
+        };
+        let has_messages = events
+            .iter()
+            .any(|event| matches!(event, Event::Add { .. }));
+        if events.is_empty() || (self.current.is_none() && !has_messages) {
+            return Ok(());
+        }
+        events.push(budget);
+        let id = self.current.get_or_insert_with(new_id).clone();
+        append(&dir, &id, &events)
+    }
+
+    pub fn resume(&mut self, reference: &str) -> Result<Vec<Event>, Box<dyn Error>> {
+        let dir = self.dir.clone().ok_or("no se guardan conversaciones")?;
+        let id = match reference.parse::<usize>() {
+            Ok(number) => {
+                let summaries = list(&dir)?;
+                number
+                    .checked_sub(1)
+                    .and_then(|index| summaries.get(index))
+                    .map(|summary| summary.id.clone())
+                    .ok_or("no hay ninguna conversación con ese número")?
+            }
+            Err(_) => reference.to_string(),
+        };
+        let events = load(&dir, &id)?;
+        self.current = Some(id);
+        Ok(events)
+    }
 }
 
 pub fn new_id() -> String {
