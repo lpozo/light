@@ -26,7 +26,7 @@ src/
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
   skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
   commands.rs  comandos de barra (/new, /compact, /model, /provider, /clear, /exit...) para TUI y --plain
-  tui.rs       interfaz ratatui: hilo trabajador, transcripción, compositor y aprobaciones
+  tui.rs       interfaz ratatui (pantalla completa o inline, según LIGHT_TUI): hilo trabajador, transcripción con scroll y búsqueda, compositor y aprobaciones
   ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
   context.rs   grupos de contexto y operaciones drop/summarize
   ctx.rs       subcomando `ctx` que el modelo invoca desde bash
@@ -58,6 +58,7 @@ Variables de entorno:
 - Proveedores: `~/.config/light/providers.json` (o `LIGHT_PROVIDERS_CONFIG`), escrito desde el formulario `/provider`. La clave se lee de la variable indicada en `api_key_env` y nunca se guarda en light; no se asume ningún proveedor.
 - Último proveedor y modelo elegidos: `~/.config/light/state.json`, usado al arrancar.
 - `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
+- `LIGHT_TUI`: modo de la TUI, `fullscreen` (por defecto, pantalla alternativa) o `inline` (la conversación queda en el historial del terminal; sin scroll, búsqueda ni ratón propios).
 - `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
 - `LIGHT_SKILLS_DIRS`: directorios globales de skills separados por `:` (por defecto `~/.agents/skills`).
 
