@@ -74,7 +74,7 @@ impl Store {
     }
 
     pub fn resume(&mut self, reference: &str) -> Result<Vec<Event>, Box<dyn Error>> {
-        let dir = self.dir.clone().ok_or("no se guardan conversaciones")?;
+        let dir = self.dir.clone().ok_or("conversations are not saved")?;
         let id = match reference.parse::<usize>() {
             Ok(number) => {
                 let summaries = list(&dir)?;
@@ -82,7 +82,7 @@ impl Store {
                     .checked_sub(1)
                     .and_then(|index| summaries.get(index))
                     .map(|summary| summary.id.clone())
-                    .ok_or("no hay ninguna conversación con ese número")?
+                    .ok_or("no conversation with that number")?
             }
             Err(_) => reference.to_string(),
         };
@@ -103,7 +103,7 @@ fn file_path(dir: &Path, id: &str) -> io::Result<PathBuf> {
     if !id.starts_with('c') || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "identificador de conversación no válido",
+            "invalid conversation id",
         ));
     }
     Ok(dir.join(format!("{id}.jsonl")))
@@ -181,10 +181,10 @@ pub fn age(modified: SystemTime) -> String {
         .unwrap_or_default()
         .as_secs();
     match secs {
-        0..60 => "hace un momento".to_string(),
-        60..3600 => format!("hace {} min", secs / 60),
-        3600..86400 => format!("hace {} h", secs / 3600),
-        _ => format!("hace {} días", secs / 86400),
+        0..60 => "just now".to_string(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86400 => format!("{} h ago", secs / 3600),
+        _ => format!("{} days ago", secs / 86400),
     }
 }
 
@@ -223,7 +223,7 @@ fn push_message(shown: &mut Vec<Message>, labels: &mut HashMap<String, String>, 
             let label = labels
                 .get(id)
                 .cloned()
-                .unwrap_or_else(|| "herramienta".to_string());
+                .unwrap_or_else(|| "tool".to_string());
             shown.push(Message::Tool {
                 label,
                 output: content.to_string(),
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn transcript_keeps_user_text_and_tool_outputs() {
         let events = vec![
-            user("lista los ficheros"),
+            user("list the files"),
             Event::Add {
                 messages: vec![
                     json!({
@@ -295,28 +295,28 @@ mod tests {
                 ],
             },
             Event::Add {
-                messages: vec![json!({ "role": "assistant", "content": "Hay un fichero." })],
+                messages: vec![json!({ "role": "assistant", "content": "There is a file." })],
             },
         ];
         assert_eq!(
             transcript(&events),
             vec![
-                Message::User("lista los ficheros".to_string()),
+                Message::User("list the files".to_string()),
                 Message::Tool {
                     label: "$ ls".to_string(),
                     output: "a.txt".to_string(),
                 },
-                Message::Assistant("Hay un fichero.".to_string()),
+                Message::Assistant("There is a file.".to_string()),
             ]
         );
     }
 
     #[test]
     fn transcript_starts_again_after_a_clear() {
-        let events = vec![user("antes"), Event::Clear, user("después")];
+        let events = vec![user("before"), Event::Clear, user("after")];
         assert_eq!(
             transcript(&events),
-            vec![Message::User("después".to_string())]
+            vec![Message::User("after".to_string())]
         );
     }
 
@@ -331,13 +331,13 @@ mod tests {
     #[test]
     fn list_puts_the_newest_conversation_first_with_its_first_message() {
         let dir = temp_dir("list");
-        append(&dir, "c1", &[user("primera")]).unwrap();
+        append(&dir, "c1", &[user("first")]).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        append(&dir, "c2", &[user("segunda   con  espacios")]).unwrap();
+        append(&dir, "c2", &[user("second   con  espacios")]).unwrap();
         let listed = list(&dir).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, "c2");
-        assert_eq!(listed[0].preview, "segunda con espacios");
+        assert_eq!(listed[0].preview, "second con espacios");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

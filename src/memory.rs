@@ -79,7 +79,7 @@ impl Memory {
 
     fn saved_path(&self) -> io::Result<&Path> {
         self.path()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no se guarda la memoria"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "memory is not saved"))
     }
 }
 
@@ -101,7 +101,7 @@ pub fn add(path: &Path, fact: &str) -> io::Result<()> {
     if fact.is_empty() || fact.contains('\n') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "el recuerdo está vacío o ocupa varias líneas",
+            "memory is empty or spans multiple lines",
         ));
     }
     let mut facts = load(path)?;
@@ -114,7 +114,7 @@ pub fn remove(path: &Path, number: usize) -> io::Result<String> {
     if number == 0 || number > facts.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "no hay ningún recuerdo con ese número",
+            "no memory with that number",
         ));
     }
     let removed = facts.remove(number - 1);
@@ -198,10 +198,10 @@ mod tests {
         let path = temp_file("invalid");
         assert!(add(&path, "   ").is_err());
         assert!(add(&path, "una\notra").is_err());
-        add(&path, "uno").unwrap();
+        add(&path, "one").unwrap();
         assert!(remove(&path, 0).is_err());
         assert!(remove(&path, 2).is_err());
-        assert_eq!(load(&path).unwrap(), ["uno"]);
+        assert_eq!(load(&path).unwrap(), ["one"]);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

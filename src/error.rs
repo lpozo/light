@@ -6,7 +6,7 @@ pub struct Cancelled;
 
 impl fmt::Display for Cancelled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "turno cancelado")
+        write!(f, "turn cancelled")
     }
 }
 

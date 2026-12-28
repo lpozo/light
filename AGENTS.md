@@ -1,100 +1,100 @@
 # AGENTS.md
 
-Guía para agentes de código que trabajen en este repositorio.
+Guide for coding agents working in this repository.
 
-## Qué es light
+## What light is
 
-`light` es un harness mínimo de asistente personal en terminal, escrito en Rust.
+`light` is a minimal personal assistant harness for the terminal, written in Rust.
 
-- Una sola herramienta para el modelo: `bash`.
-- Prompt de sistema corto (~200 palabras).
-- El modelo gestiona su propio contexto mediante el comando `ctx`.
-- Presupuesto visible en cada turno: tiempo transcurrido, coste en USD y uso de la ventana de contexto.
-- Compatible con cualquier API OpenAI-compatible. Los proveedores se declaran en `providers.json`; no se asume ninguno.
+- A single tool for the model: `bash`.
+- Short system prompt (~200 words).
+- The model manages its own context through the `ctx` command.
+- Visible budget on every turn: elapsed time, cost in USD, and context window usage.
+- Works with any OpenAI-compatible API. Providers are declared in `providers.json`; none is assumed.
 
-## Estructura
+## Structure
 
 ```
 src/
-  main.rs      punto de entrada: REPL (--plain) o TUI, o subcomando `ctx` si se invoca como `light ctx`
-  dispatch.rs  enruta cada línea (skill, comando o turno) y ejecuta la acción; devuelve una `ui::Reply`. Lo usan el REPL y la TUI
-  agent.rs     bucle del agente (genérico sobre `ChatModel`): turnos, herramientas, confirmaciones, compactación y presupuesto
-  client.rs    trait `ChatModel` y cliente HTTP para /chat/completions; registro de proveedores y su guardado explícito
-  stream.rs    parser del stream SSE de /chat/completions; separa el razonamiento (`Delta`) de la respuesta
-  providers.rs configuración de proveedores (providers.json) y último modelo elegido (state.json)
-  provider_form.rs campos y validación del formulario /provider (sin dibujar)
-  models.rs    catálogo de modelos por proveedor, listado y selección (/model)
-  budget.rs    presupuesto (tiempo, coste, tokens) y su formato
-  markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
-  banner.rs    cabecera de bienvenida (marca y datos de sesión), para la TUI y --plain
-  skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
-  commands.rs  parseo de comandos de barra, catálogo y texto de ayuda
-  tui/         interfaz ratatui (pantalla completa o inline, según LIGHT_TUI): mod.rs guarda el estado y el bucle;
-               actions.rs (envío y comandos), keys.rs, composer.rs (compositor y sugerencias), form.rs (/provider),
-               picker.rs (selector de modelos), search.rs, selection.rs (selección con ratón), clipboard.rs (copia al portapapeles),
-               transcript.rs (scroll y volcado), render.rs, text.rs (maquetado puro)
-  ui.rs        trait `Ui` (el agente informa y pide aprobación) y `Reply`, la respuesta que muestran REPL y TUI
-  error.rs     `Cancelled`: turno cancelado por el usuario
-  journal.rs   `Op` y `Event`: operaciones sobre el contexto y su registro en disco
-  context.rs   grupos de contexto y operaciones drop/summarize
-  ctx.rs       subcomando `ctx` que el modelo invoca desde bash
-  mcp.rs       cliente MCP por stdio (JSON-RPC por líneas) y configuración de servidores
-  session.rs   directorio de sesión, state.json (tipado: `State`), ops.jsonl y bin/ctx
-  conversation.rs `Store`: conversaciones guardadas (JSONL en ~/.local/share/light/conversations), su transcripción y reanudación
-  memory.rs    `Memory`: recuerdos del usuario (memory.md en ~/.config/light), sugerencias y su bloque del prompt
-  paths.rs     rutas bajo $HOME
-  text.rs      vista previa de texto compartida
-  testing.rs   directorios temporales para los tests (solo en `cargo test`)
-  tools.rs     definición y ejecución de la herramienta bash
+  main.rs      entry point: REPL (--plain) or TUI, or the `ctx` subcommand when invoked as `light ctx`
+  dispatch.rs  routes each line (skill, command, or turn) and runs the action; returns a `ui::Reply`. Used by both the REPL and the TUI
+  agent.rs     agent loop (generic over `ChatModel`): turns, tools, approvals, compaction, and budget
+  client.rs    `ChatModel` trait and HTTP client for /chat/completions; provider registration and explicit persistence
+  stream.rs    SSE stream parser for /chat/completions; separates reasoning (`Delta`) from the answer
+  providers.rs provider configuration (providers.json) and last selected model (state.json)
+  provider_form.rs fields and validation of the /provider form (no drawing)
+  models.rs    per-provider model catalog, listing, and selection (/model)
+  budget.rs    budget (time, cost, tokens) and its formatting
+  markdown.rs  Markdown rendering (pulldown-cmark) to ratatui lines
+  banner.rs    welcome header (mark and session details), for the TUI and --plain
+  skills.rs    skill discovery (SKILL.md), prompt index, and /skill
+  commands.rs  slash-command parsing, catalog, and help text
+  tui/         ratatui interface (fullscreen or inline, per LIGHT_TUI): mod.rs holds the state and loop;
+               actions.rs (submission and commands), keys.rs, composer.rs (composer and suggestions), form.rs (/provider),
+               picker.rs (model picker), search.rs, selection.rs (mouse selection), clipboard.rs (clipboard copy),
+               transcript.rs (scroll and flush), render.rs, text.rs (pure layout)
+  ui.rs        `Ui` trait (the agent reports progress and asks for approval) and `Reply`, the response shown by the REPL and TUI
+  error.rs     `Cancelled`: turn cancelled by the user
+  journal.rs   `Op` and `Event`: context operations and their on-disk log
+  context.rs   context groups and drop/summarize operations
+  ctx.rs       `ctx` subcommand invoked by the model from bash
+  mcp.rs       MCP client over stdio (line-delimited JSON-RPC) and server configuration
+  session.rs   session directory, state.json (typed: `State`), ops.jsonl, and bin/ctx
+  conversation.rs `Store`: saved conversations (JSONL in ~/.local/share/light/conversations), their transcript, and resumption
+  memory.rs    `Memory`: user memories (memory.md in ~/.config/light), suggestions, and their prompt block
+  paths.rs     paths under $HOME
+  text.rs      shared text preview
+  testing.rs   temporary directories for tests (only in `cargo test`)
+  tools.rs     definition and execution of the bash tool
 tests/
-  ctx_cli.rs   tests de integración del subcomando ctx
-  fixtures/    servidor MCP simulado en Python para los tests de mcp.rs
+  ctx_cli.rs   integration tests for the ctx subcommand
+  fixtures/    fake MCP server in Python for mcp.rs tests
 ```
 
-El modelo usa `ctx` a través del script `bin/ctx` de la sesión, que ejecuta el propio binario con el subcomando `ctx`. Los dos procesos se comunican por archivos dentro del directorio de sesión.
+The model uses `ctx` through the session's `bin/ctx` script, which runs the binary itself with the `ctx` subcommand. The two processes communicate through files inside the session directory.
 
-Añade módulos cuando hagan falta; no crees módulos por adelantado.
+Add modules when needed; do not create modules ahead of time.
 
-## Comandos
+## Commands
 
 ```sh
-cargo build            # compilar
-cargo run              # arrancar el REPL
-cargo run -- --yes     # arrancar sin confirmación para bash
-cargo test            # tests unitarios
+cargo build            # build
+cargo run              # start the REPL
+cargo run -- --yes     # start without confirmation for bash
+cargo test             # unit tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
-Variables de entorno:
+Environment variables:
 
-- Proveedores: `~/.config/light/providers.json` (o `LIGHT_PROVIDERS_CONFIG`), escrito desde el formulario `/provider`. La clave se lee de la variable indicada en `api_key_env` y nunca se guarda en light; no se asume ningún proveedor.
-- Último proveedor y modelo elegidos: `~/.config/light/state.json`, usado al arrancar.
-- `LIGHT_CTX_LIMIT`: tamaño de la ventana de contexto en tokens (por defecto 200000).
-- `LIGHT_TUI`: modo de la TUI, `fullscreen` (por defecto, pantalla alternativa) o `inline` (la conversación queda en el historial del terminal; sin scroll, búsqueda ni ratón propios).
-- `LIGHT_MCP_CONFIG`: ruta del JSON de servidores MCP (por defecto `~/.config/light/mcp.json`).
-- `LIGHT_SKILLS_DIRS`: directorios globales de skills separados por `:` (por defecto `~/.agents/skills`).
+- Providers: `~/.config/light/providers.json` (or `LIGHT_PROVIDERS_CONFIG`), written from the `/provider` form. The key is read from the variable named in `api_key_env` and is never stored by light; no provider is assumed.
+- Last selected provider and model: `~/.config/light/state.json`, used on startup.
+- `LIGHT_CTX_LIMIT`: context window size in tokens (default 200000).
+- `LIGHT_TUI`: TUI mode, `fullscreen` (default, alternate screen) or `inline` (the conversation stays in the terminal scrollback; no own scroll, search, or mouse capture).
+- `LIGHT_MCP_CONFIG`: path to the MCP servers JSON (default `~/.config/light/mcp.json`).
+- `LIGHT_SKILLS_DIRS`: global skill directories separated by `:` (default `~/.agents/skills`).
 
-Los tests de `mcp.rs` necesitan `python3` en el PATH (usan `tests/fixtures/fake_mcp.py`).
+The `mcp.rs` tests need `python3` in the PATH (they use `tests/fixtures/fake_mcp.py`).
 
-## Convenciones
+## Conventions
 
-- Rust edición 2024. Código y nombres en inglés; las cadenas que ve el usuario pueden estar en español.
-- Errores: `Result<T, Box<dyn std::error::Error>>`. No introducir `anyhow` ni `thiserror` sin motivo.
-- Dependencias mínimas. Cualquier crate nuevo debe justificarse en el mensaje de commit.
-- No añadir comentarios salvo que expliquen algo no evidente en el código.
-- Antes de cada commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` y `cargo test` deben pasar.
-- Antes de escribir código que use un crate externo, consulta su documentación actual (Context7).
+- Rust edition 2024. All project content is in English: code, names, UI, CLI, messages, documentation, and comments. Interactions with the user (chat) may be in Spanish or English.
+- Errors: `Result<T, Box<dyn std::error::Error>>`. Do not introduce `anyhow` or `thiserror` without a reason.
+- Minimal dependencies. Any new crate must be justified in the commit message.
+- Do not add comments unless they explain something non-obvious in the code.
+- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` must pass.
+- Before writing code that uses an external crate, check its current documentation (Context7).
 
 ## Git
 
-- `main` solo recibe merges de trabajo completo, con tests, clippy y fmt en verde.
-- Cada cambio vive en una rama con prefijo por tipo (`feat/`, `fix/`, `docs/`, `refactor/`), con uno o varios commits atómicos.
-- Se integra en `main` con `git merge --no-ff`, para que cada cambio quede visible en el historial. Después se borra la rama.
-- Mensajes de commit en formato conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`), en inglés.
-- No reescribir historia publicada ni hacer force push sin confirmación.
+- `main` only receives merges of complete work, with tests, clippy, and fmt passing.
+- Each change lives in a branch with a type prefix (`feat/`, `fix/`, `docs/`, `refactor/`), with one or more atomic commits.
+- Integrate into `main` with `git merge --no-ff`, so each change is visible in the history. Delete the branch afterwards.
+- Commit messages in conventional commits format (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`), in English.
+- Never rewrite published history or force push without confirmation.
 
-## Seguridad
+## Security
 
-- Nunca registrar ni commitear claves de API.
-- La herramienta `bash` ejecuta comandos reales en la máquina del usuario. Mantén la confirmación por defecto; solo `ctx` se aprueba automáticamente.
+- Never log or commit API keys.
+- The `bash` tool runs real commands on the user's machine. Keep confirmation on by default; only `ctx` is approved automatically.

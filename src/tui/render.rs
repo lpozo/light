@@ -4,15 +4,15 @@ pub(super) fn render_approval(frame: &mut Frame, area: Rect, label: &str) {
     let popup = centered(area, 70, 9);
     frame.render_widget(Clear, popup);
     let text = vec![
-        Line::from("El asistente quiere ejecutar:"),
+        Line::from("The assistant wants to run:"),
         Line::from(Span::styled(label.to_string(), Style::new().bold())),
         Line::default(),
-        Line::from("[y] sí    [n] no / Esc"),
+        Line::from("[y] yes    [n] no / Esc"),
     ];
     frame.render_widget(
         Paragraph::new(text)
             .wrap(Wrap { trim: false })
-            .block(Block::bordered().title(" Aprobación ").yellow()),
+            .block(Block::bordered().title(" Approval ").yellow()),
         popup,
     );
 }
@@ -57,7 +57,7 @@ impl App {
         let hint_line = if self.search.is_some() {
             Paragraph::new(self.search_hint()).style(Style::new().cyan().bold())
         } else if up > 0 {
-            Paragraph::new(format!(" ↑ {up} líneas arriba")).style(Style::new().yellow().bold())
+            Paragraph::new(format!(" ↑ {up} lines up")).style(Style::new().yellow().bold())
         } else {
             Paragraph::new("")
         };

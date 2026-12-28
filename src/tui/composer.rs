@@ -147,9 +147,9 @@ impl App {
         cursor_col: usize,
     ) {
         let title = if self.cancelling {
-            Some(" cancelando… ")
+            Some(" cancelling… ")
         } else if self.busy {
-            Some(" esperando respuesta… ")
+            Some(" waiting for reply… ")
         } else {
             None
         };

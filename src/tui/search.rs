@@ -86,12 +86,12 @@ impl App {
             return String::new();
         };
         let position = if search.query.is_empty() {
-            "escribe para buscar".to_string()
+            "type to search".to_string()
         } else if search.matches.is_empty() {
-            "sin coincidencias".to_string()
+            "no matches".to_string()
         } else {
             format!("{}/{}", search.current + 1, search.matches.len())
         };
-        format!(" Buscar: {}▏ · {position}", search.query)
+        format!(" Search: {}▏ · {position}", search.query)
     }
 }

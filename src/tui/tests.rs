@@ -21,7 +21,7 @@ fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
         skills: Vec::new(),
         skills_enabled: BTreeSet::new(),
         has_providers,
-        providers_path: "/no/existe/providers.json".to_string(),
+        providers_path: "/no/such/providers.json".to_string(),
         inline: false,
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -45,12 +45,12 @@ fn type_text(app: &mut App, text: &str) {
 #[test]
 fn enter_sends_the_message_and_ctrl_j_adds_a_newline() {
     let (mut app, requests, _events) = app();
-    type_text(&mut app, "hola");
+    type_text(&mut app, "hello");
     press(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
-    type_text(&mut app, "mundo");
+    type_text(&mut app, "world");
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     match requests.try_recv() {
-        Ok(Action::Turn { message, .. }) => assert_eq!(message, "hola\nmundo"),
+        Ok(Action::Turn { message, .. }) => assert_eq!(message, "hello\nworld"),
         _ => panic!("expected a turn request"),
     }
     assert!(app.busy);
@@ -69,18 +69,18 @@ fn slash_commands_do_not_reach_the_agent() {
 #[test]
 fn history_recalls_previous_messages() {
     let (mut app, _requests, _events) = app();
-    type_text(&mut app, "uno");
+    type_text(&mut app, "one");
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     app.busy = false;
-    type_text(&mut app, "dos");
+    type_text(&mut app, "two");
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     app.busy = false;
     press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-    assert_eq!(app.composer_text(), "dos");
+    assert_eq!(app.composer_text(), "two");
     press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-    assert_eq!(app.composer_text(), "uno");
+    assert_eq!(app.composer_text(), "one");
     press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-    assert_eq!(app.composer_text(), "dos");
+    assert_eq!(app.composer_text(), "two");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn provider_form_sends_the_provider_when_the_last_field_is_confirmed() {
             assert_eq!(config.model, "qwen3.5:latest");
             assert_eq!(config.api_key_env, None);
         }
-        _ => panic!("se esperaba AddProvider"),
+        _ => panic!("expected AddProvider"),
     }
 }
 
@@ -145,13 +145,10 @@ fn invalid_provider_keeps_the_form_open_with_the_reason() {
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-    let form = app
-        .provider_form
-        .as_ref()
-        .expect("el formulario sigue abierto");
+    let form = app.provider_form.as_ref().expect("the form is still open");
     assert_eq!(
         form.error.as_deref(),
-        Some("La URL base debe empezar por http:// o https://.")
+        Some("Base URL must start with http:// or https://.")
     );
     assert!(requests.try_recv().is_err());
 }
@@ -172,10 +169,7 @@ fn provider_form_loads_the_stored_provider_when_its_name_is_left() {
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     type_text(&mut app, "ollama");
     press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
-    let form = app
-        .provider_form
-        .as_ref()
-        .expect("el formulario está abierto");
+    let form = app.provider_form.as_ref().expect("the form is open");
     assert_eq!(form.value(1), "http://localhost:11434/v1");
     assert_eq!(form.value(2), "qwen3.5:latest");
     fs::remove_dir_all(dir).unwrap();
@@ -199,15 +193,15 @@ fn provider_form_is_drawn_with_its_fields_and_key_hint() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(screen.contains("nuevo proveedor"));
-    assert!(screen.contains("Variable de la clave"));
-    assert!(screen.contains("Esc cancelar"));
+    assert!(screen.contains("new provider"));
+    assert!(screen.contains("Key variable"));
+    assert!(screen.contains("Esc cancel"));
 }
 
 fn long_transcript() -> App {
     let (mut app, _requests, _events) = app();
     for n in 0..40 {
-        app.push(Kind::Info, format!("línea {n}"));
+        app.push(Kind::Info, format!("line {n}"));
     }
     draw(&app);
     app
@@ -262,7 +256,7 @@ fn scrolled_view_shows_the_position_and_how_to_return() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(screen.contains("líneas arriba"));
+    assert!(screen.contains("lines up"));
     assert!(!screen.contains("Ctrl+End"));
 }
 
@@ -272,7 +266,7 @@ fn new_output_keeps_a_scrolled_view_on_the_same_lines() {
     press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
     let scrolled = app.scroll;
     let before = app.line_count();
-    app.push(Kind::Info, "nueva línea");
+    app.push(Kind::Info, "new line");
     app.keep_position(before);
     assert_eq!(app.scroll, scrolled + (app.line_count() - before));
     assert!(app.scroll > scrolled);
@@ -282,7 +276,7 @@ fn new_output_keeps_a_scrolled_view_on_the_same_lines() {
 fn search_jumps_to_the_match_and_cycles_through_matches() {
     let mut app = long_transcript();
     press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
-    type_text(&mut app, "línea 5");
+    type_text(&mut app, "line 5");
     let search = app.search.as_ref().unwrap();
     assert_eq!(search.matches.len(), 1);
     let line = search.matches[0];
@@ -309,22 +303,22 @@ fn search_without_matches_says_so() {
     let mut app = long_transcript();
     press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
     type_text(&mut app, "zzz");
-    assert!(app.search_hint().contains("sin coincidencias"));
+    assert!(app.search_hint().contains("no matches"));
 }
 
 #[test]
 fn only_finished_entries_are_flushed_to_the_scrollback() {
     let (mut app, _requests, _events) = app();
     let banner = app.entries.len();
-    app.push(Kind::User, "hola");
-    app.push(Kind::Assistant, "respuesta");
-    app.push(Kind::Streaming, "parcial");
+    app.push(Kind::User, "hello");
+    app.push(Kind::Assistant, "answer");
+    app.push(Kind::Streaming, "partial");
     assert_eq!(app.flushable_end(), banner + 2);
     app.finish_streaming();
     assert_eq!(app.flushable_end(), banner + 3);
     app.push(Kind::Tool { output: None }, "$ ls");
     assert_eq!(app.flushable_end(), banner + 3);
-    app.push(Kind::Info, "siguiente");
+    app.push(Kind::Info, "next");
     assert_eq!(app.flushable_end(), banner + 5);
 }
 
@@ -332,7 +326,7 @@ fn only_finished_entries_are_flushed_to_the_scrollback() {
 fn inline_clearing_forgets_the_flushed_entries() {
     let (mut app, _requests, _events) = app();
     app.inline = true;
-    app.push(Kind::Info, "algo");
+    app.push(Kind::Info, "something");
     app.flushed = app.entries.len();
     app.clear_screen();
     assert!(app.entries.is_empty());
@@ -344,7 +338,7 @@ fn inline_clearing_forgets_the_flushed_entries() {
 fn new_output_follows_the_bottom_when_not_scrolled() {
     let mut app = long_transcript();
     let before = app.line_count();
-    app.push(Kind::Info, "nueva línea");
+    app.push(Kind::Info, "new line");
     app.keep_position(before);
     assert_eq!(app.scroll, 0);
 }
@@ -375,7 +369,7 @@ fn composer_layout_tracks_the_cursor_across_wrapped_rows() {
 #[test]
 fn renders_status_bar_and_hints() {
     let (mut app, _requests, _events) = app();
-    type_text(&mut app, "hola");
+    type_text(&mut app, "hello");
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let screen: String = terminal
@@ -386,8 +380,8 @@ fn renders_status_bar_and_hints() {
         .map(|cell| cell.symbol())
         .collect();
     assert!(screen.contains("light · test"));
-    assert!(!screen.contains("Enter enviar"));
-    assert!(screen.contains("hola"));
+    assert!(!screen.contains("Enter send"));
+    assert!(screen.contains("hello"));
 }
 
 #[test]
@@ -406,7 +400,7 @@ fn enter_completes_an_incomplete_command_and_submits_an_exact_one() {
     assert_eq!(app.composer_text(), "/help ");
     press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     assert!(app.composer_text().is_empty());
-    assert!(app.entries.last().unwrap().text.contains("Atajos"));
+    assert!(app.entries.last().unwrap().text.contains("Shortcuts"));
 }
 
 #[test]
@@ -469,7 +463,7 @@ fn dragging_over_a_message_copies_it_without_the_wrap_breaks() {
     app.copy = record_copy;
     app.push(
         Kind::Error,
-        "No se pudo conectar: el servidor pide autenticación (401): añade --token-env con una variable que tenga el token",
+        "Could not connect: the server requires authentication (401): add --token-env with a variable holding the token",
     );
     let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
@@ -493,21 +487,18 @@ fn dragging_over_a_message_copies_it_without_the_wrap_breaks() {
         bottom,
     ));
     let copied = COPIED.lock().unwrap().clone();
+    assert!(copied.starts_with("Error: Could not connect"), "{copied:?}");
     assert!(
-        copied.starts_with("Error: No se pudo conectar"),
+        copied.contains("add --token-env with a variable holding the token"),
         "{copied:?}"
     );
-    assert!(
-        copied.contains("añade --token-env con una variable que tenga el token"),
-        "{copied:?}"
-    );
-    assert!(copied.contains("pide autenticación"), "{copied:?}");
+    assert!(copied.contains("requires authentication"), "{copied:?}");
     assert!(
         app.entries
             .last()
             .unwrap()
             .text
-            .starts_with("Copiado al portapapeles")
+            .starts_with("Copied to clipboard")
     );
 }
 
@@ -515,7 +506,7 @@ fn dragging_over_a_message_copies_it_without_the_wrap_breaks() {
 fn a_plain_click_selects_nothing_and_copies_nothing() {
     let (mut app, _requests, _events) = app_with(true);
     app.copy = record_copy;
-    app.push(Kind::Info, "hola");
+    app.push(Kind::Info, "hello");
     let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let view = app.view.get();
@@ -543,32 +534,28 @@ fn the_startup_banner_shows_the_mark_and_the_version_before_any_message() {
         .collect();
     assert!(screen.contains(banner::MARK[0]), "{screen}");
     assert!(screen.contains("light v"), "{screen}");
-    assert!(screen.contains("/help para ver los comandos"), "{screen}");
+    assert!(screen.contains("/help for commands"), "{screen}");
 }
 
 #[test]
 fn reasoning_stays_collapsed_until_ctrl_t_shows_it() {
     let (mut app, _requests, events) = app();
     events
-        .send(UiMsg::ReasoningDelta(
-            "primera idea\nsegunda idea".to_string(),
-        ))
+        .send(UiMsg::ReasoningDelta("first idea\nsecond idea".to_string()))
         .unwrap();
-    events
-        .send(UiMsg::TextDelta("Respuesta".to_string()))
-        .unwrap();
+    events.send(UiMsg::TextDelta("Answer".to_string())).unwrap();
     app.drain_events();
     draw(&app);
     let collapsed = app.plain_lines().join("\n");
     assert!(
-        collapsed.contains("pensamiento · 2 líneas · Ctrl+T muestra"),
+        collapsed.contains("reasoning · 2 lines · Ctrl+T shows"),
         "{collapsed}"
     );
-    assert!(!collapsed.contains("primera idea"), "{collapsed}");
+    assert!(!collapsed.contains("first idea"), "{collapsed}");
     press(&mut app, KeyCode::Char('t'), KeyModifiers::CONTROL);
     draw(&app);
     let expanded = app.plain_lines().join("\n");
-    assert!(expanded.contains("primera idea"), "{expanded}");
-    assert!(expanded.contains("segunda idea"), "{expanded}");
-    assert!(expanded.contains("Respuesta"), "{expanded}");
+    assert!(expanded.contains("first idea"), "{expanded}");
+    assert!(expanded.contains("second idea"), "{expanded}");
+    assert!(expanded.contains("Answer"), "{expanded}");
 }

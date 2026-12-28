@@ -1,25 +1,25 @@
 # light
 
-Harness mínimo de asistente personal para la terminal, escrito en Rust.
+A minimal personal assistant harness for the terminal, written in Rust.
 
-- Una herramienta integrada para el modelo: `bash`. Opcionalmente, herramientas de servidores MCP.
-- El modelo gestiona su propio contexto con el comando `ctx`: lista, descarta y resume grupos de mensajes.
-- Presupuesto visible en cada turno: tiempo transcurrido, coste en USD y uso de la ventana de contexto.
-- Cualquier API compatible con OpenAI: OpenRouter, o Ollama en local.
+- One built-in tool for the model: `bash`. Optionally, tools from MCP servers.
+- The model manages its own context with the `ctx` command: list, drop, and summarize message groups.
+- Visible budget on every turn: elapsed time, cost in USD, and context window usage.
+- Any OpenAI-compatible API: OpenRouter, or Ollama locally.
 
-## Uso
+## Usage
 
 ```sh
-cargo run                       # arranca la interfaz de terminal (TUI)
-cargo run -- --yes              # igual, sin pedir confirmación para bash ni MCP (también -y)
-cargo run -- --plain            # REPL sencillo, sin pantalla completa
-cargo run -- --skills           # arranca con todos los skills activados para el modelo
-cargo run -- --skills=local     # arranca solo con los skills locales (también: global)
+cargo run                       # start the terminal interface (TUI)
+cargo run -- --yes              # same, without asking for confirmation for bash or MCP (also -y)
+cargo run -- --plain            # simple REPL, no fullscreen
+cargo run -- --skills           # start with all skills enabled for the model
+cargo run -- --skills=local     # start with only local skills enabled (also: global)
 ```
 
-### Proveedores
+### Providers
 
-`light` no asume ningún proveedor. Los añades desde la TUI con `/provider`; si no hay ninguno, el formulario se abre solo al arrancar. Cada uno se guarda en `~/.config/light/providers.json`:
+`light` assumes no provider. You add them from the TUI with `/provider`; if none exists, the form opens automatically on startup. Each one is saved in `~/.config/light/providers.json`:
 
 ```json
 {
@@ -34,189 +34,189 @@ cargo run -- --skills=local     # arranca solo con los skills locales (también:
 }
 ```
 
-El formulario tiene cuatro campos:
+The form has four fields:
 
-- `Nombre`: identificador sin espacios. Si ya existe, se sustituye.
-- `URL base`: URL compatible con OpenAI.
-- `Modelo`: modelo que se usa al elegir el proveedor.
-- `Variable de la clave` (opcional): nombre de la variable de entorno que contiene la clave, por ejemplo `OPENROUTER_API_KEY`.
+- `Name`: identifier without spaces. If it already exists, it is replaced.
+- `Base URL`: OpenAI-compatible URL.
+- `Model`: model used when selecting this provider.
+- `Key variable` (optional): name of the environment variable holding the key, for example `OPENROUTER_API_KEY`.
 
-La clave nunca se escribe en `light`. El formulario solo pide el nombre de la variable y te avisa si no está definida. Expórtala en tu shell (`export OPENROUTER_API_KEY=...`) y reinicia `light`. Un proveedor sin su variable aparece en `/model` con el motivo.
+The key is never written by `light`. The form only asks for the variable name and warns if it is not defined. Export it in your shell (`export OPENROUTER_API_KEY=...`) and restart `light`. A provider whose variable is missing appears in `/model` with the reason.
 
-Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.config/light/state.json`. Si no hay ninguno, usa el primer proveedor del archivo, por orden alfabético. Con `--plain` no hay formulario: `/provider` indica dónde está el archivo.
+On startup it uses the last provider and model you selected, saved in `~/.config/light/state.json`. If none is set, it uses the first provider in the file, in alphabetical order. With `--plain` there is no form: `/provider` shows where the file is.
 
-### Variables de entorno
+### Environment variables
 
-| Variable | Por defecto | Descripción |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `LIGHT_PROVIDERS_CONFIG` | `~/.config/light/providers.json` | Ruta del archivo de proveedores. |
-| `LIGHT_CTX_LIMIT` | `200000` | Tamaño de la ventana de contexto en tokens, para el porcentaje del presupuesto. |
-| `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Ruta del archivo de configuración de servidores MCP. |
-| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Directorios globales de skills, separados por `:`. Los locales (`./.agents/skills`) no cambian. |
-| `LIGHT_TUI` | `fullscreen` | Modo de la TUI: `fullscreen` (pantalla alternativa, con scroll propio) o `inline` (se dibuja al pie y la conversación queda en el historial del terminal). |
+| `LIGHT_PROVIDERS_CONFIG` | `~/.config/light/providers.json` | Path to the providers file. |
+| `LIGHT_CTX_LIMIT` | `200000` | Context window size in tokens, for the budget percentage. |
+| `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Path to the MCP servers config file. |
+| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated by `:`. Local ones (`./.agents/skills`) are unchanged. |
+| `LIGHT_TUI` | `fullscreen` | TUI mode: `fullscreen` (alternate screen, with its own scroll) or `inline` (drawn at the bottom, conversation stays in the terminal scrollback). |
 
-### Interfaz
+### Interface
 
-La TUI tiene la transcripción (arriba), el compositor de mensajes y una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo). Debajo de la barra, una línea solo aparece cuando hay algo que mostrar: tu posición al desplazarte o la búsqueda en curso. Los atajos se listan con `/help`.
+The TUI has the transcript (top), the message composer, and a status bar (model, elapsed time, cost, context usage, MCP servers, and a working indicator). Below the bar, a line appears only when there is something to show: your scroll position or the active search. Shortcuts are listed with `/help`.
 
-Al arrancar, la transcripción empieza con una cabecera: la marca de light, la versión, el modelo, la carpeta de trabajo y la ayuda. Ctrl+L y `/clear` la borran junto con el resto de la pantalla.
+On startup, the transcript begins with a header: the light mark, version, model, working directory, and help. Ctrl+L and `/clear` clear it along with the rest of the screen.
 
-Con `LIGHT_TUI=inline` la TUI no ocupa la pantalla: se dibuja al pie, los mensajes terminados se escriben en el historial del terminal (con su scroll y su búsqueda nativos) y no hay scroll interno, búsqueda ni captura del ratón. Ctrl+L, `/clear` y `/new` limpian solo lo visible.
+With `LIGHT_TUI=inline` the TUI does not take over the screen: it is drawn at the bottom, finished messages are written to the terminal scrollback (with its native scroll and search), and there is no own scroll, search, or mouse capture. Ctrl+L, `/clear`, and `/new` clear only what is visible.
 
-Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+T, Ctrl+L y Ctrl+C):
+Shortcuts (in `fullscreen` mode; in `inline` only Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+T, Ctrl+L, and Ctrl+C work):
 
-| Tecla | Acción |
+| Key | Action |
 | --- | --- |
-| `Enter` | Enviar el mensaje |
-| `Alt+Enter` o `Ctrl+J` | Nueva línea en el mensaje |
-| `↑` / `↓` | Historial de mensajes (si el mensaje tiene una sola línea) |
-| `PgUp` / `PgDn` | Desplazar la transcripción media pantalla |
-| `Ctrl+Home` / `Ctrl+End` | Ir al principio / volver al final (al volver al final se reanuda el seguimiento de la salida) |
-| Rueda del ratón | Desplazar la transcripción |
-| `Ctrl+F` | Buscar en la transcripción: escribes, `Enter` o `↑` va a la coincidencia anterior, `↓` a la siguiente, `Esc` cierra |
-| `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
-| `Ctrl+O` | Expandir o contraer las salidas de herramientas |
-| `Ctrl+T` | Mostrar u ocultar el pensamiento del modelo |
-| `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |
-| `Ctrl+C` | Salir |
+| `Enter` | Send the message |
+| `Alt+Enter` or `Ctrl+J` | New line in the message |
+| `↑` / `↓` | Message history (when the message has a single line) |
+| `PgUp` / `PgDn` | Scroll the transcript by half a screen |
+| `Ctrl+Home` / `Ctrl+End` | Go to the start / return to the end (returning to the end resumes following output) |
+| Mouse wheel | Scroll the transcript |
+| `Ctrl+F` | Search the transcript: type, `Enter` or `↑` goes to the previous match, `↓` to the next, `Esc` closes |
+| `Esc` | Cancel the current turn (does nothing if no turn is running) |
+| `Ctrl+O` | Expand or collapse tool output |
+| `Ctrl+T` | Show or hide the model's reasoning |
+| `Ctrl+L` | Clear the screen (does not clear the model's context) |
+| `Ctrl+C` | Exit |
 
-Las respuestas se muestran mientras llegan del modelo, con un cursor `▌` al final, y se renderizan como Markdown: encabezados, negritas, cursivas, listas, citas, tablas, enlaces y bloques de código.
+Responses are shown as they arrive from the model, with a `▌` cursor at the end, and rendered as Markdown: headings, bold, italics, lists, quotes, tables, links, and code blocks.
 
-Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobación: `y` para aceptar, `n` o `Esc` para rechazar. El rechazo se le comunica al modelo, que puede proponer otra cosa.
+When the assistant wants to run a command, an approval dialog appears: `y` to accept, `n` or `Esc` to reject. The rejection is reported back to the model, which can propose something else.
 
-Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que pulses `Ctrl+O`.
+Tool output is shown collapsed (five lines) until you press `Ctrl+O`.
 
-Si el modelo envía su razonamiento (en el campo `reasoning` / `reasoning_content` del stream, o entre etiquetas `<think>` dentro del texto), aparece como una línea plegada «pensamiento · N líneas»; `Ctrl+T` lo despliega. El razonamiento no se guarda en la conversación ni aparece en `--plain`. Con `LIGHT_TUI=inline` se escribe en el historial cuando termina, así que `Ctrl+T` solo afecta a lo que aún no se ha escrito.
+If the model sends its reasoning (in the `reasoning` / `reasoning_content` stream field, or inside `<think>` tags in the content), it appears as a collapsed line "reasoning · N lines"; `Ctrl+T` expands it. Reasoning is not saved in the conversation and does not appear in `--plain`. With `LIGHT_TUI=inline` it is written to the scrollback when finished, so `Ctrl+T` only affects what has not been written yet.
 
-Puedes copiar texto de la transcripción arrastrando el ratón sobre él: al soltar el botón se copia al portapapeles (`pbcopy` en macOS, `wl-copy` o `xclip` en Linux). Las líneas que el ancho de la pantalla ha partido se copian unidas, así que una instrucción sale tal cual. Como light captura el ratón en pantalla completa, la selección nativa del terminal no funciona ahí; con `LIGHT_TUI=inline` sí.
+You can copy text from the transcript by dragging the mouse over it: releasing the button copies it to the clipboard (`pbcopy` on macOS, `wl-copy` or `xclip` on Linux). Lines wrapped by the terminal width are joined when copied, so a command comes out intact. Because light captures the mouse in fullscreen, native terminal selection does not work there; it does work with `LIGHT_TUI=inline`.
 
-Comandos:
+Commands:
 
-Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes. `Tab` completa el comando resaltado, `↑`/`↓` cambian el resaltado, `Enter` completa si el texto aún no es el comando completo (y lo ejecuta si lo es), y `Esc` cierra la lista.
+Typing `/` opens the command list and filters it as you type. `Tab` completes the highlighted command, `↑`/`↓` change the highlight, `Enter` completes if the text is not yet the full command (and runs it if it is), and `Esc` closes the list.
 
-- `/model`: en la TUI abre un selector con los modelos de los proveedores de `providers.json`. Te mueves con `↑`/`↓`, `PgUp`/`PgDn` o `Home`/`End`, escribes para filtrar, eliges con `Enter` y cierras con `Esc`. El activo lleva un `*`. Los modelos de embeddings no se listan. En `--plain` solo imprime la lista.
-- `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
-- `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez.
-- La última elección se guarda en `~/.config/light/state.json` y se usa al arrancar.
-- `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. El directorio de la sesión anterior se borra.
-- `/resume [número|id]`: sin argumento, lista las conversaciones guardadas (la más reciente primero). Con un número o un id, retoma esa conversación: la transcripción vuelve a la pantalla y el modelo recibe el mismo contexto que tenía. Ver [Conversaciones](#conversaciones).
-- `/memory [list|add <texto>|del <número>]`: lista, añade o borra recuerdos sobre ti. Se envían al modelo en cada turno. Ver [Memoria](#memoria).
-- `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
-- `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
-- `/skills`: lista los skills; `*` marca los que el modelo puede usar.
-- `/skills on [global|local|all|nombre...]`: activa skills para el modelo durante la sesión. Sin argumento activa todos; con nombres activa solo esos; con un ámbito activa los de ese grupo.
-- `/skills off [global|local|all|nombre...]`: desactiva skills. Sin argumento los desactiva todos.
-- `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
-- `/mcp`: lista los servidores MCP y su estado: `activo` (el modelo ve sus herramientas) o `inactivo` (configurado pero no ofrecido al modelo; no se lanza hasta `/mcp on`).
-- `/mcp on [nombre...]`: lanza y activa servidores para el modelo durante la sesión. Sin nombres activa todos.
-- `/mcp off [nombre...]`: deja de ofrecer sus herramientas al modelo. Sin nombres apaga todos. El proceso sigue vivo hasta cerrar `light`.
-- `/mcp <url> [--token-env VAR]`: añade un servidor MCP remoto (Streamable HTTP) y lo conecta. El nombre sale del host. Si el servidor pide autenticación, indica la variable de entorno con el token; el token no se guarda, solo el nombre de la variable.
-- `/mcp add <nombre> <comando> [args...]`: guarda un servidor en `mcp.json` como inactivo (no admite comillas ni variables de entorno). Actívalo después con `/mcp on <nombre>`.
-- `/provider`: abre el formulario para añadir o sustituir un proveedor.
-- `/help`: muestra los atajos y los comandos.
-- `/exit` (o `/quit`): sale del programa.
+- `/model`: in the TUI opens a picker with the models of the providers in `providers.json`. Move with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`, type to filter, select with `Enter`, and close with `Esc`. The active one has a `*`. Embedding models are not listed. In `--plain` it just prints the list.
+- `/model <text>`: if the text is a model id, switches to that model; otherwise lists the models containing it (for example `/model haiku`).
+- `/model <provider> <model>`: switches provider and model at the same time.
+- The last selection is saved in `~/.config/light/state.json` and used on startup.
+- `/new`: starts a new conversation: new session, empty transcript and context, and budget reset to zero. The previous session directory is deleted.
+- `/resume [number|id]`: with no argument, lists saved conversations (most recent first). With a number or id, resumes that conversation: the transcript returns to the screen and the model gets the same context it had. See [Conversations](#conversations).
+- `/memory [list|add <text>|del <number>]`: lists, adds, or deletes memories about you. They are sent to the model on every turn. See [Memory](#memory).
+- `/compact`: the model summarizes the conversation and the summary replaces the history to free context. The summary keeps the facts you gave and decisions made.
+- `/clear`: clears the screen and the model's context, without changing sessions or resetting the budget.
+- `/skills`: lists skills; `*` marks those the model can use.
+- `/skills on [global|local|all|name...]`: enables skills for the model during the session. With no argument enables all; with names enables only those; with a scope enables that group.
+- `/skills off [global|local|all|name...]`: disables skills. With no argument disables all.
+- `/skill <name> [task]`: applies a specific skill to the given task, whether or not it is enabled for the model.
+- `/mcp`: lists MCP servers and their status: `active` (the model sees its tools) or `inactive` (configured but not offered to the model; not launched until `/mcp on`).
+- `/mcp on [name...]`: launches and enables servers for the model during the session. With no names enables all.
+- `/mcp off [name...]`: stops offering their tools to the model. With no names disables all. The process stays alive until `light` exits.
+- `/mcp <url> [--token-env VAR]`: adds a remote MCP server (Streamable HTTP) and connects to it. The name comes from the host. If the server requires authentication, pass the environment variable holding the token; the token itself is not saved, only the variable name.
+- `/mcp add <name> <command> [args...]`: saves a server in `mcp.json` as inactive (does not support quotes or environment variables). Enable it afterwards with `/mcp on <name>`.
+- `/provider`: opens the form to add or replace a provider.
+- `/help`: shows the shortcuts and commands.
+- `/exit` (or `/quit`): exits the program.
 
-Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mismos comandos. Sirve para pipes o terminales sin soporte de pantalla completa.
+With `--plain` a line-based REPL is used, with the same confirmations and commands. It is useful for pipes or terminals without fullscreen support.
 
-## Cómo funciona
+## How it works
 
-1. Cada mensaje del usuario se envía al modelo junto con la herramienta `bash`.
-2. Si el modelo pide ejecutar un comando, `light` lo muestra y pide confirmación (diálogo en la TUI, `[s/N]` con `--plain`). Los comandos `ctx ...` se aprueban automáticamente.
-3. El resultado (stdout, stderr y código de salida) vuelve al modelo, que continúa hasta responder sin herramientas o hasta 30 pasos.
+1. Each user message is sent to the model along with the `bash` tool.
+2. If the model asks to run a command, `light` shows it and asks for confirmation (dialog in the TUI, `[y/N]` with `--plain`). `ctx ...` commands are approved automatically.
+3. The result (stdout, stderr, and exit code) goes back to the model, which continues until it answers without a tool or reaches 30 steps.
 
-### Servidores MCP
+### MCP servers
 
-`light` puede conectarse a servidores [MCP](https://modelcontextprotocol.io) por stdio. Crea `~/.config/light/mcp.json` con el mismo formato que usan otros clientes:
+`light` can connect to [MCP](https://modelcontextprotocol.io) servers over stdio. Create `~/.config/light/mcp.json` with the same format other clients use:
 
 ```json
 {
   "mcpServers": {
     "fs": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/ruta/permitida"],
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/allowed/path"],
       "env": {}
     }
   }
 }
 ```
 
-Al arrancar no se lanza ningún servidor: todos empiezan inactivos, igual que los skills empiezan desactivados. Con `/mcp on <nombre>` `light` lanza ese servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off <nombre>` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Los servidores remotos usan el transporte Streamable HTTP: se configuran con `"url"` (y `"token_env"` si necesitan token) en lugar de `command`, y `/mcp <url>` lo escribe por ti. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
+On startup no server is launched: all start inactive, just as skills start disabled. With `/mcp on <name>` `light` launches that server, negotiates the protocol (revision `2025-11-25`), and lists its tools; with `/mcp off <name>` they stop being offered to the model. Each tool is exposed as `mcp__<server>__<tool>`. Remote servers use the Streamable HTTP transport: they are configured with `"url"` (and `"token_env"` if they need a token) instead of `command`, and `/mcp <url>` writes the entry for you. Calls follow the same confirmation as `bash` (`[y/N]`, or none with `--yes`).
 
-- Si un servidor no arranca o no responde, se muestra un aviso y el resto sigue funcionando.
-- Solo se usan los resultados de texto. Las imágenes y recursos no se pasan al modelo.
-- Los servidores se cierran al salir.
+- If a server fails to start or does not respond, a warning is shown and the rest keeps working.
+- Only text results are used. Images and resources are not passed to the model.
+- Servers are closed on exit.
 
 ### Skills
 
-Un skill es un directorio con un `SKILL.md` que tiene frontmatter `name` y `description`. `light` los lee de dos sitios:
+A skill is a directory with a `SKILL.md` that has `name` and `description` frontmatter. `light` reads them from two places:
 
-- **Locales:** `./.agents/skills` del directorio desde el que arrancas `light`. Son los del proyecto.
-- **Globales:** `~/.agents/skills`, o los directorios de `LIGHT_SKILLS_DIRS`.
+- **Local:** `./.agents/skills` in the directory from which you launch `light`. These are project skills.
+- **Global:** `~/.agents/skills`, or the directories in `LIGHT_SKILLS_DIRS`.
 
-Si un skill local y otro global tienen el mismo nombre, gana el local.
+If a local skill and a global skill have the same name, the local one wins.
 
-- Por defecto los skills están **desactivados**: el prompt no incluye su lista, así que el modelo no gasta contexto en ellos.
-- Actívalos con `/skills on <nombre>`, con `/skills on` (todos), `/skills on local` o `/skills on global`, o con `--skills`, `--skills=local` o `--skills=global` al arrancar. El prompt de sistema incluye entonces la lista del ámbito elegido (nombre, descripción recortada y ruta), y cuando una tarea encaja el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue. `/skills off` lo desactiva de nuevo.
-- `/skills` muestra cuántos skills están activos y marca con `*` los que el modelo puede usar. Cada grupo (`Locales`, `Globales`) se lista aparte.
-- Los skills con `disable-model-invocation: true` no se ofrecen al modelo nunca; solo se usan con `/skill`.
-- `/skill <nombre> [tarea]` carga un skill concreto en el mensaje, sin activar la lista para el resto de la sesión.
+- By default skills are **disabled**: the prompt does not include their list, so the model does not spend context on them.
+- Enable them with `/skills on <name>`, `/skills on` (all), `/skills on local`, or `/skills on global`, or with `--skills`, `--skills=local`, or `--skills=global` at startup. The system prompt then includes the list for the chosen scope (name, trimmed description, and path), and when a task fits, the model reads the `SKILL.md` with `bash` (`cat` or `sed -n`) and follows it. `/skills off` disables them again.
+- `/skills` shows how many skills are active and marks with `*` those the model can use. Each group (`Local`, `Global`) is listed separately.
+- Skills with `disable-model-invocation: true` are never offered to the model; they are only used with `/skill`.
+- `/skill <name> [task]` loads a specific skill into the message without enabling the list for the rest of the session.
 
-No hay una herramienta nueva: los skills usan el mismo `bash`, así que la confirmación de comandos sigue aplicando.
+There is no new tool: skills use the same `bash`, so command confirmation still applies.
 
-### Gestión del contexto
+### Context management
 
-El historial se organiza en grupos: cada mensaje del usuario y cada respuesta del asistente con sus resultados de herramientas forman un grupo con un `id`. El modelo puede usar `ctx` desde bash:
+The history is organized into groups: each user message and each assistant reply with its tool results form a group with an `id`. The model can use `ctx` from bash:
 
-- `ctx list`: muestra los grupos con su id, tamaño aproximado y un fragmento.
-- `ctx drop <id> ...`: elimina grupos.
-- `ctx summarize <id> ... -- <resumen>`: sustituye grupos por un resumen escrito por el modelo.
-- `ctx budget`: muestra el presupuesto actual.
+- `ctx list`: shows the groups with their id, approximate size, and a snippet.
+- `ctx drop <id> ...`: removes groups.
+- `ctx summarize <id> ... -- <summary>`: replaces groups with a summary written by the model.
+- `ctx budget`: shows the current budget.
 
-Las operaciones se encolan y se aplican antes de la siguiente llamada al modelo.
+Operations are queued and applied before the next call to the model.
 
-### Presupuesto
+### Budget
 
-Al final de cada respuesta, `light` muestra una línea como:
+At the end of each response, `light` shows a line like:
 
 ```
 [elapsed 42s · spend $0.0031 · context 3200/200000 tokens (1.6%)]
 ```
 
-El coste viene del campo `usage.cost` que devuelve OpenRouter; con Ollama el coste es 0. El uso de contexto es una estimación (≈ 4 caracteres por token). El presupuesto solo informa: no detiene al agente.
+The cost comes from the `usage.cost` field returned by OpenRouter; with Ollama the cost is 0. Context usage is an estimate (≈ 4 characters per token). The budget is informational only: it does not stop the agent.
 
-### Sesiones
+### Sessions
 
-Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<tiempo>-<contador>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`. La sesión es solo el estado de trabajo de la ejecución; lo que dura entre ejecuciones son las conversaciones.
+Each run creates a directory in the system temp directory (`light-<pid>-<time>-<counter>`), with `state.json`, `ops.jsonl`, and `bin/ctx`. The path is shown at the start of `--plain` and, in the TUI, when using `/new`. The directory is deleted on exit and when starting a new conversation with `/new`. The session is only the working state of a run; what persists between runs is conversations.
 
-### Conversaciones
+### Conversations
 
-Cada conversación se guarda en `~/.local/share/light/conversations/<id>.jsonl`, un evento por línea y solo se añade al final: los mensajes del usuario, las respuestas del asistente, las salidas de las herramientas, los cambios de `ctx` (drop y summarize), la compactación, `/clear` y el presupuesto (gasto y tiempo) al terminar cada turno. Como se guarda todo, un `ctx drop` no borra nada del archivo: solo cambia lo que ve el modelo.
+Each conversation is saved in `~/.local/share/light/conversations/<id>.jsonl`, one event per line and append-only: user messages, assistant replies, tool outputs, `ctx` changes (drop and summarize), compaction, `/clear`, and the budget (spend and elapsed time) at the end of each turn. Since everything is saved, a `ctx drop` deletes nothing from the file: it only changes what the model sees.
 
-- El directorio tiene permisos `0700` y los archivos `0600`, porque contienen lo que has escrito y las salidas de los comandos (pueden incluir datos sensibles).
-- Una conversación nace con su primer mensaje; no se crea archivo para una sesión vacía.
-- `/resume` reconstruye el contexto reproduciendo el archivo, así que el modelo recuerda lo que se habló, también tras cerrar light. El tiempo y el gasto acumulados se restauran.
-- Los cambios se escriben al terminar cada turno, al compactar y al hacer `/clear`. Si light se cierra a mitad de un turno, ese turno se pierde.
-- Con `--plain`, `/resume` imprime la transcripción en lugar de dibujarla.
+- The directory has permissions `0700` and files `0600`, because they contain what you typed and command outputs (which may include sensitive data).
+- A conversation is created with its first message; no file is created for an empty session.
+- `/resume` rebuilds the context by replaying the file, so the model remembers the conversation, even after light is closed. Accumulated elapsed time and spend are restored.
+- Changes are written at the end of each turn, on compaction, and on `/clear`. If light is closed mid-turn, that turn is lost.
+- With `--plain`, `/resume` prints the transcript instead of drawing it.
 
-### Memoria
+### Memory
 
-Los recuerdos son datos que quieres que el modelo tenga siempre presentes: quién eres, en qué trabajas, cómo prefieres las respuestas. Se guardan en `~/.config/light/memory.md`, un recuerdo por línea:
+Memories are facts you want the model to keep in mind at all times: who you are, what you work on, how you prefer replies. They are saved in `~/.config/light/memory.md`, one memory per line:
 
 ```
-- Me llamo Pepe y trabajo en light
-- Prefiero respuestas cortas
+- My name is Pepe and I work on light
+- I prefer short replies
 ```
 
-- `/memory` (o `/memory list`) los numera.
-- `/memory add <texto>` añade uno. Debe ocupar una sola línea.
-- `/memory suggest` pide al modelo que proponga recuerdos a partir de la conversación actual. Muestra una lista numerada y no guarda nada.
-- `/memory accept <números>` guarda las sugerencias que elijas (`/memory accept 1 3`). Después la lista se descarta, así que hay que pedir `suggest` de nuevo para otra tanda. Cada `suggest` es una llamada al modelo y suma al presupuesto.
-- `/memory del <número>` borra el que indiques por su número. Light reescribe el archivo al añadir o borrar, así que se pierde el formato que hubieras puesto a mano.
-- Los recuerdos van en el prompt de sistema de cada turno. Si editas el archivo a mano, el cambio se aplica en el turno siguiente.
+- `/memory` (or `/memory list`) numbers them.
+- `/memory add <text>` adds one. It must fit on a single line.
+- `/memory suggest` asks the model to propose memories based on the current conversation. It shows a numbered list and saves nothing.
+- `/memory accept <numbers>` saves the suggestions you choose (`/memory accept 1 3`). Afterwards the list is discarded, so you must ask for `suggest` again for another batch. Each `suggest` is a model call and adds to the budget.
+- `/memory del <number>` deletes the one with that number. Light rewrites the file when adding or deleting, so any formatting you wrote by hand is lost.
+- Memories go into the system prompt of every turn. If you edit the file by hand, the change applies on the next turn.
 
-Los recuerdos no se extraen automáticamente: el modelo solo propone, y solo se guarda lo que aceptas. Las sugerencias se piden de la conversación actual, así que si quieres sacar recuerdos de una conversación guardada, primero retómala con `/resume`.
+Memories are not extracted automatically: the model only proposes, and only what you accept is saved. Suggestions are requested from the current conversation, so if you want memories from a saved conversation, resume it first with `/resume`.
 
-## Desarrollo
+## Development
 
 ```sh
 cargo test
@@ -224,12 +224,12 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
-Los tests de `mcp.rs` necesitan `python3` en el PATH.
+The `mcp.rs` tests need `python3` in the PATH.
 
-## Limitaciones
+## Limitations
 
-- No hay sandbox: los comandos se ejecutan con los permisos del usuario. Usa la confirmación.
-- Las conversaciones guardadas no se pueden borrar desde light: hay que eliminar los archivos de `~/.local/share/light/conversations/` a mano.
-- El cálculo de tokens es una aproximación.
-- Cancelar (`Esc`) corta el stream, mata el comando de `bash` en marcha y evita los siguientes pasos. No puede interrumpir una llamada MCP ya enviada: esa termina y luego se detiene el turno. El mensaje y los pasos completados se conservan, y el modelo recibe una nota de que el turno se canceló.
-- Mientras el modelo piensa antes de su primer token, la cancelación se aplica en cuanto llega el siguiente fragmento.
+- No sandbox: commands run with the user's permissions. Keep confirmation on.
+- Saved conversations cannot be deleted from within light: remove the files in `~/.local/share/light/conversations/` by hand.
+- Token counting is an approximation.
+- Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP call already sent: that call finishes and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
+- While the model is thinking before its first token, cancellation takes effect as soon as the next chunk arrives.

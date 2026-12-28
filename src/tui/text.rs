@@ -105,22 +105,22 @@ mod tests {
     fn wrap_rows_marks_the_rows_that_continue_a_wrapped_line() {
         assert_eq!(
             wrap_rows(
-                "uno dos tres
-cuatro",
+                "one two three
+four",
                 7
             ),
             [
-                ("uno dos".to_string(), false),
-                ("tres".to_string(), true),
-                ("cuatro".to_string(), false),
+                ("one two".to_string(), false),
+                ("three".to_string(), true),
+                ("four".to_string(), false),
             ]
         );
     }
 
     #[test]
     fn wrap_breaks_between_words() {
-        assert_eq!(wrap("uno dos tres", 7), ["uno dos", "tres"]);
-        assert_eq!(wrap("uno dos", 4), ["uno", "dos"]);
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("one two", 4), ["one", "two"]);
     }
 
     #[test]

@@ -21,9 +21,9 @@ pub(super) fn render_provider_form(frame: &mut Frame, area: Rect, form: &Provide
             && let Some(set) = form.key_state()
         {
             let status = if set {
-                "✓ definida en el entorno"
+                "✓ set in the environment"
             } else {
-                "no definida en el entorno"
+                "not set in the environment"
             };
             spans.push(Span::styled(format!("  {status}"), Style::new().dim()));
         }
@@ -41,15 +41,15 @@ pub(super) fn render_provider_form(frame: &mut Frame, area: Rect, form: &Provide
         )));
     }
     lines.push(Line::from(Span::styled(
-        format!(" Se guarda en {path}"),
+        format!(" Saved in {path}"),
         Style::new().dim(),
     )));
 
     let popup = centered(area, 90, lines.len() as u16 + 2);
     frame.render_widget(Clear, popup);
     let block = Block::bordered()
-        .title(" nuevo proveedor ")
-        .title_bottom(" ↑↓ campo · Enter siguiente o guardar · Esc cancelar ")
+        .title(" new provider ")
+        .title_bottom(" ↑↓ field · Enter next or save · Esc cancel ")
         .cyan();
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }

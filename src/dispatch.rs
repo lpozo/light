@@ -12,9 +12,9 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 const LIST_LIMIT: usize = 10;
-const MEMORY_USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número> · \
-/memory suggest · /memory accept <números>";
-const MCP_USAGE: &str = "Uso: /mcp [on|off [nombre...]] · /mcp <url> [--token-env VAR] · /mcp add <nombre> <comando> [args...]";
+const MEMORY_USAGE: &str = "Usage: /memory [list] · /memory add <text> · /memory del <number> · \
+/memory suggest · /memory accept <numbers>";
+const MCP_USAGE: &str = "Usage: /mcp [on|off [name...]] · /mcp <url> [--token-env VAR] · /mcp add <name> <command> [args...]";
 
 pub enum Action {
     Turn { text: String, message: String },
@@ -54,7 +54,7 @@ pub fn run(agent: &mut Agent<Client>, action: Action, ui: &mut dyn Ui) -> Reply 
         Action::Skills(names) => {
             let count = names.len();
             agent.set_skills(names);
-            Reply::Info(format!("Skills activos para el modelo: {count}."))
+            Reply::Info(format!("Skills active for the model: {count}."))
         }
         Action::AddProvider(config) => match agent.add_provider(config) {
             Ok(text) => Reply::Info(text),
@@ -79,12 +79,12 @@ fn command_reply(agent: &mut Agent<Client>, command: Command, ui: &mut dyn Ui) -
     match command {
         Command::Exit => Reply::Quit,
         Command::Clear => match agent.clear() {
-            Ok(()) => Reply::Info("Conversación borrada.".to_string()),
-            Err(err) => Reply::Error(format!("No se pudo guardar la conversación: {err}")),
+            Ok(()) => Reply::Info("Conversation cleared.".to_string()),
+            Err(err) => Reply::Error(format!("Could not save the conversation: {err}")),
         },
         Command::New => match agent.new_conversation() {
             Ok(dir) => Reply::Started(dir),
-            Err(err) => Reply::Error(format!("No se pudo crear la sesión: {err}")),
+            Err(err) => Reply::Error(format!("Could not create the session: {err}")),
         },
         Command::Resume(reference) if reference.is_empty() => {
             Reply::Info(conversations_text(agent))
@@ -95,12 +95,12 @@ fn command_reply(agent: &mut Agent<Client>, command: Command, ui: &mut dyn Ui) -
         },
         Command::Compact => match agent.compact(ui) {
             Ok(Some(summary)) => Reply::Text(summary),
-            Ok(None) => Reply::Info("No hay conversación que compactar.".to_string()),
+            Ok(None) => Reply::Info("No conversation to compact.".to_string()),
             Err(err) => Reply::Error(err.to_string()),
         },
         Command::Help => Reply::Info(commands::help_text()),
         Command::Provider => Reply::Info(format!(
-            "Los proveedores se añaden desde la TUI con /provider. Archivo: {}",
+            "Add providers from the TUI with /provider. File: {}",
             providers::config_path()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default()
@@ -116,22 +116,17 @@ fn command_reply(agent: &mut Agent<Client>, command: Command, ui: &mut dyn Ui) -
         Command::Memory(args) => memory_command(agent, &args),
         Command::MemorySuggest => memory_suggest(agent),
         Command::Mcp(args) => mcp_command(agent, &args),
-        Command::Unknown(other) => {
-            Reply::Error(format!("Comando desconocido: {other}. Prueba /help."))
-        }
+        Command::Unknown(other) => Reply::Error(format!("Unknown command: {other}. Try /help.")),
     }
 }
 
 fn conversations_text(agent: &Agent<Client>) -> String {
     match agent.conversations() {
-        None => "No se guardan conversaciones.".to_string(),
-        Some(Err(err)) => format!("No se pudo leer el directorio de conversaciones: {err}"),
-        Some(Ok(summaries)) if summaries.is_empty() => {
-            "No hay conversaciones guardadas.".to_string()
-        }
+        None => "Conversations are not saved.".to_string(),
+        Some(Err(err)) => format!("Could not read the conversations directory: {err}"),
+        Some(Ok(summaries)) if summaries.is_empty() => "No saved conversations.".to_string(),
         Some(Ok(summaries)) => {
-            let mut text =
-                String::from("Conversaciones guardadas (/resume <número> para retomar una):");
+            let mut text = String::from("Saved conversations (/resume <number> to resume one):");
             for (index, summary) in summaries.iter().take(LIST_LIMIT).enumerate() {
                 text.push_str(&format!(
                     "\n  {:>2}  {:<16} {}",
@@ -147,7 +142,7 @@ fn conversations_text(agent: &Agent<Client>) -> String {
 
 fn memory_command(agent: &mut Agent<Client>, args: &str) -> Reply {
     if agent.memory().path().is_none() {
-        return Reply::Info("No se guarda la memoria.".to_string());
+        return Reply::Info("Memory is not saved.".to_string());
     }
     let (action, rest) = args.split_once(' ').unwrap_or((args, ""));
     let rest = rest.trim();
@@ -157,12 +152,12 @@ fn memory_command(agent: &mut Agent<Client>, args: &str) -> Reply {
             Err(err) => Reply::Error(err.to_string()),
         },
         "add" => match agent.memory_mut().remember(rest) {
-            Ok(()) => Reply::Info("Recuerdo añadido.".to_string()),
+            Ok(()) => Reply::Info("Memory added.".to_string()),
             Err(err) => Reply::Error(err.to_string()),
         },
         "del" => match rest.parse::<usize>() {
             Ok(number) => match agent.memory_mut().forget(number) {
-                Ok(removed) => Reply::Info(format!("Recuerdo {number} borrado: {removed}")),
+                Ok(removed) => Reply::Info(format!("Memory {number} removed: {removed}")),
                 Err(err) => Reply::Error(err.to_string()),
             },
             Err(_) => Reply::Info(MEMORY_USAGE.to_string()),
@@ -175,9 +170,7 @@ fn memory_command(agent: &mut Agent<Client>, args: &str) -> Reply {
 fn accept_suggestions(agent: &mut Agent<Client>, args: &str) -> Reply {
     let suggestions = agent.memory().suggestions();
     if suggestions.is_empty() {
-        return Reply::Info(
-            "No hay sugerencias pendientes. Usa /memory suggest primero.".to_string(),
-        );
+        return Reply::Info("No pending suggestions. Use /memory suggest first.".to_string());
     }
     let count = suggestions.len();
     let mut chosen = BTreeSet::new();
@@ -188,15 +181,14 @@ fn accept_suggestions(agent: &mut Agent<Client>, args: &str) -> Reply {
             }
             _ => {
                 return Reply::Info(format!(
-                    "No hay ninguna sugerencia «{word}». Elige entre 1 y {count}."
+                    "No suggestion \"{word}\". Choose between 1 and {count}."
                 ));
             }
         }
     }
     if chosen.is_empty() {
         return Reply::Info(
-            "Indica los números de las sugerencias a guardar, por ejemplo: /memory accept 1 3."
-                .to_string(),
+            "Give the numbers of the suggestions to save, e.g. /memory accept 1 3.".to_string(),
         );
     }
     let facts: Vec<String> = chosen
@@ -204,22 +196,22 @@ fn accept_suggestions(agent: &mut Agent<Client>, args: &str) -> Reply {
         .map(|number| suggestions[number - 1].clone())
         .collect();
     match agent.memory_mut().accept(&facts) {
-        Ok(()) => Reply::Info(format!("{} recuerdo(s) añadido(s).", facts.len())),
+        Ok(()) => Reply::Info(format!("{} memory/memories added.", facts.len())),
         Err(err) => Reply::Error(err.to_string()),
     }
 }
 
 fn memory_suggest(agent: &mut Agent<Client>) -> Reply {
     if agent.memory().path().is_none() {
-        return Reply::Info("No se guarda la memoria.".to_string());
+        return Reply::Info("Memory is not saved.".to_string());
     }
     match agent.suggest_memories() {
-        Ok(None) => Reply::Info("No hay conversación de la que extraer recuerdos.".to_string()),
+        Ok(None) => Reply::Info("No conversation to extract memories from.".to_string()),
         Ok(Some(facts)) if facts.is_empty() => {
-            Reply::Info("No he encontrado nada que valga la pena recordar.".to_string())
+            Reply::Info("I found nothing worth remembering.".to_string())
         }
         Ok(Some(facts)) => Reply::Info(format!(
-            "Recuerdos sugeridos (elige con /memory accept <números>):\n{}",
+            "Suggested memories (choose with /memory accept <numbers>):\n{}",
             numbered(&facts)
         )),
         Err(err) => Reply::Error(err.to_string()),
@@ -236,7 +228,7 @@ fn mcp_command(agent: &mut Agent<Client>, args: &str) -> Reply {
                 Ok(warnings) => {
                     let mut text = mcp_text(agent);
                     for warning in warnings {
-                        text.push_str(&format!("\n  no se pudo conectar a {warning}"));
+                        text.push_str(&format!("\n  could not connect to {warning}"));
                     }
                     Reply::Info(text)
                 }
@@ -286,18 +278,17 @@ fn mcp_url<'a>(
 fn mcp_text(agent: &Agent<Client>) -> String {
     let statuses = agent.mcp_status();
     if statuses.is_empty() {
-        return "No hay servidores MCP. Añade uno con /mcp add <nombre> <comando> [args...]."
-            .to_string();
+        return "No MCP servers. Add one with /mcp add <name> <command> [args...].".to_string();
     }
     let (servers, tools) = agent.mcp_counts();
     let mut lines = vec![format!(
-        "Servidores MCP (activos para el modelo: {servers}, herramientas: {tools}). Cambia con /mcp on|off [nombre...]."
+        "MCP servers (active for the model: {servers}, tools: {tools}). Change with /mcp on|off [name...]."
     )];
     for status in statuses {
         let state = if status.enabled {
-            format!("activo, {} herramienta(s)", status.tools)
+            format!("active, {} tool(s)", status.tools)
         } else {
-            "inactivo".to_string()
+            "inactive".to_string()
         };
         lines.push(format!("  {}  ({state})", status.name));
     }
@@ -307,10 +298,10 @@ fn mcp_text(agent: &Agent<Client>) -> String {
 fn list_memory(memory: &Memory) -> String {
     let facts = memory.facts();
     if facts.is_empty() {
-        return "No hay recuerdos guardados. Añade uno con /memory add <texto>.".to_string();
+        return "No saved memories. Add one with /memory add <text>.".to_string();
     }
     format!(
-        "Recuerdos (se envían al modelo en cada turno):\n{}",
+        "Memories (sent to the model on every turn):\n{}",
         numbered(facts)
     )
 }
@@ -351,7 +342,7 @@ mod tests {
     fn text(reply: Reply) -> String {
         match reply {
             Reply::Info(text) | Reply::Error(text) => text,
-            _ => panic!("respuesta inesperada"),
+            _ => panic!("unexpected reply"),
         }
     }
 
@@ -359,14 +350,14 @@ mod tests {
     fn memory_command_manages_the_facts() {
         let dir = temp_dir("dispatch-memory");
         let mut agent = agent(&dir);
-        assert!(text(memory_command(&mut agent, "")).contains("No hay recuerdos"));
-        memory_command(&mut agent, "add Me llamo Pepe");
-        memory_command(&mut agent, "add Trabajo en light");
-        assert!(text(memory_command(&mut agent, "list")).contains("Trabajo en light"));
-        assert!(text(memory_command(&mut agent, "del 1")).contains("Me llamo Pepe"));
-        assert_eq!(agent.memory().facts(), ["Trabajo en light"]);
-        assert!(text(memory_command(&mut agent, "del 9")).contains("ningún recuerdo"));
-        assert!(text(memory_command(&mut agent, "borra todo")).starts_with("Uso"));
+        assert!(text(memory_command(&mut agent, "")).contains("No saved memories"));
+        memory_command(&mut agent, "add My name is Pepe");
+        memory_command(&mut agent, "add I work on light");
+        assert!(text(memory_command(&mut agent, "list")).contains("I work on light"));
+        assert!(text(memory_command(&mut agent, "del 1")).contains("My name is Pepe"));
+        assert_eq!(agent.memory().facts(), ["I work on light"]);
+        assert!(text(memory_command(&mut agent, "del 9")).contains("no memory"));
+        assert!(text(memory_command(&mut agent, "clear all")).starts_with("Usage"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -375,17 +366,17 @@ mod tests {
         let dir = temp_dir("dispatch-accept");
         let path = dir.join("memory.md");
         let mut agent = agent(&dir);
-        assert!(text(memory_command(&mut agent, "accept 1")).contains("No hay sugerencias"));
+        assert!(text(memory_command(&mut agent, "accept 1")).contains("No pending suggestions"));
         agent.memory_mut().set_suggestions(vec![
-            "Me llamo Pepe".to_string(),
-            "Trabajo en light".to_string(),
+            "My name is Pepe".to_string(),
+            "I work on light".to_string(),
         ]);
-        assert!(text(memory_command(&mut agent, "accept 3")).contains("«3»"));
+        assert!(text(memory_command(&mut agent, "accept 3")).contains("\"3\""));
         assert_eq!(
             text(memory_command(&mut agent, "accept 2 2")),
-            "1 recuerdo(s) añadido(s)."
+            "1 memory/memories added."
         );
-        assert_eq!(memory::load(&path).unwrap(), ["Trabajo en light"]);
+        assert_eq!(memory::load(&path).unwrap(), ["I work on light"]);
         assert!(agent.memory().suggestions().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -394,7 +385,7 @@ mod tests {
     fn suggest_without_conversation_does_not_call_the_model() {
         let dir = temp_dir("dispatch-suggest");
         let mut agent = agent(&dir);
-        assert!(text(memory_suggest(&mut agent)).contains("No hay conversación"));
+        assert!(text(memory_suggest(&mut agent)).contains("No conversation"));
     }
 
     #[test]
@@ -404,23 +395,23 @@ mod tests {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
         let mut agent = agent(&dir);
         agent.set_mcp_config(Some(config_path.clone()));
-        assert!(text(mcp_command(&mut agent, "add fake")).starts_with("Uso"));
+        assert!(text(mcp_command(&mut agent, "add fake")).starts_with("Usage"));
         assert!(
             text(mcp_command(
                 &mut agent,
                 &format!("add fake python3 {script}")
             ))
-            .contains("guardado")
+            .contains("saved")
         );
         assert!(!agent.mcp_status()[0].enabled);
         assert!(mcp::read_config(&config_path).unwrap().contains_key("fake"));
-        assert!(text(mcp_command(&mut agent, "")).contains("inactivo"));
+        assert!(text(mcp_command(&mut agent, "")).contains("inactive"));
         assert!(
             text(mcp_command(
                 &mut agent,
                 &format!("add fake python3 {script}")
             ))
-            .contains("Ya hay")
+            .contains("already exists")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -432,10 +423,10 @@ mod tests {
         let mut agent = agent(&dir);
         agent.set_mcp_config(Some(dir.join("mcp.json")));
         mcp_command(&mut agent, &format!("add fake python3 {script}"));
-        assert!(text(mcp_command(&mut agent, "on nope")).contains("No hay ningún servidor"));
-        assert!(text(mcp_command(&mut agent, "on fake")).contains("activo"));
+        assert!(text(mcp_command(&mut agent, "on nope")).contains("No MCP server"));
+        assert!(text(mcp_command(&mut agent, "on fake")).contains("active"));
         assert_eq!(agent.mcp_counts().0, 1);
-        assert!(text(mcp_command(&mut agent, "off fake")).contains("inactivo"));
+        assert!(text(mcp_command(&mut agent, "off fake")).contains("inactive"));
         assert_eq!(agent.mcp_counts().0, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -445,7 +436,7 @@ mod tests {
         let dir = temp_dir("dispatch-mcp-none");
         let mut agent = agent(&dir);
         let reply = mcp_command(&mut agent, "add fake python3");
-        assert!(text(reply).contains("No se guarda"));
+        assert!(text(reply).contains("not saved"));
         assert!(agent.mcp_status().is_empty());
     }
 
@@ -453,10 +444,12 @@ mod tests {
     fn mcp_url_checks_its_arguments_before_connecting() {
         let dir = temp_dir("dispatch-mcp-url");
         let mut agent = agent(&dir);
-        assert!(text(mcp_command(&mut agent, "https://x.test/mcp --token-env")).starts_with("Uso"));
-        assert!(text(mcp_command(&mut agent, "https://x.test/mcp --bogus A")).starts_with("Uso"));
-        assert!(text(mcp_command(&mut agent, "ftp://x.test/mcp")).starts_with("Uso"));
-        assert!(text(mcp_command(&mut agent, "https://x.test/mcp")).contains("No se guarda"));
+        assert!(
+            text(mcp_command(&mut agent, "https://x.test/mcp --token-env")).starts_with("Usage")
+        );
+        assert!(text(mcp_command(&mut agent, "https://x.test/mcp --bogus A")).starts_with("Usage"));
+        assert!(text(mcp_command(&mut agent, "ftp://x.test/mcp")).starts_with("Usage"));
+        assert!(text(mcp_command(&mut agent, "https://x.test/mcp")).contains("not saved"));
         assert!(agent.mcp_status().is_empty());
     }
 
@@ -465,7 +458,7 @@ mod tests {
         let dir = temp_dir("dispatch-compact");
         let mut agent = agent(&dir);
         let reply = run(&mut agent, Action::Command(Command::Compact), &mut PlainUi);
-        assert!(text(reply).contains("No hay conversación que compactar"));
+        assert!(text(reply).contains("No conversation to compact"));
     }
 
     #[test]

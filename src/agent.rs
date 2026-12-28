@@ -212,22 +212,18 @@ impl<M: ChatModel> Agent<M> {
         activate: bool,
     ) -> Result<String, String> {
         let Some(path) = self.mcp_config.clone() else {
-            return Err("No se guarda la configuración de MCP.".to_string());
+            return Err("MCP configuration is not saved.".to_string());
         };
         let saved = mcp::read_config(&path).map_err(|err| err.to_string())?;
         if saved.contains_key(name) || self.mcp.knows(name) {
-            return Err(format!("Ya hay un servidor MCP «{name}»."));
+            return Err(format!("MCP server \"{name}\" already exists."));
         }
         if !activate {
-            mcp::save_server(&path, name, &config).map_err(|err| {
-                format!(
-                    "No se pudo guardar el servidor en {}: {err}",
-                    path.display()
-                )
-            })?;
+            mcp::save_server(&path, name, &config)
+                .map_err(|err| format!("Could not save the server in {}: {err}", path.display()))?;
             self.mcp.queue(name, config);
             return Ok(format!(
-                "Servidor MCP «{name}» guardado. Actívalo con /mcp on {name}."
+                "MCP server \"{name}\" saved. Enable it with /mcp on {name}."
             ));
         }
         self.mcp.queue(name, config.clone());
@@ -243,7 +239,7 @@ impl<M: ChatModel> Agent<M> {
             let reason = warning
                 .strip_prefix(&format!("{name}: "))
                 .unwrap_or(warning);
-            return Err(format!("No se pudo conectar: {reason}"));
+            return Err(format!("Could not connect: {reason}"));
         }
         self.tools = tool_definitions(&self.mcp);
         let tools = self
@@ -254,13 +250,11 @@ impl<M: ChatModel> Agent<M> {
             .map_or(0, |status| status.tools);
         mcp::save_server(&path, name, &config).map_err(|err| {
             format!(
-                "«{name}» está conectado en esta sesión, pero no se pudo guardar en {}: {err}",
+                "\"{name}\" is connected in this session, but could not be saved in {}: {err}",
                 path.display()
             )
         })?;
-        Ok(format!(
-            "Servidor MCP «{name}» conectado: {tools} herramienta(s)."
-        ))
+        Ok(format!("MCP server \"{name}\" connected: {tools} tool(s)."))
     }
 
     pub fn add_mcp_url(&mut self, url: &str, token_env: Option<String>) -> Result<String, String> {
@@ -357,9 +351,7 @@ impl<M: ChatModel> Agent<M> {
     ) -> Result<String, Box<dyn Error>> {
         match self.save() {
             Ok(()) => result,
-            Err(err) => result.and(Err(
-                format!("no se pudo guardar la conversación: {err}").into()
-            )),
+            Err(err) => result.and(Err(format!("could not save the conversation: {err}").into())),
         }
     }
 
@@ -381,7 +373,7 @@ impl<M: ChatModel> Agent<M> {
         let summary =
             strip_reasoning(reply.message["content"].as_str().unwrap_or_default()).to_string();
         if summary.is_empty() {
-            return Err("el modelo no devolvió un resumen".into());
+            return Err("the model did not return a summary".into());
         }
         self.context
             .replace_with(format!("{SUMMARY_PREFIX}{summary}"));
@@ -391,7 +383,7 @@ impl<M: ChatModel> Agent<M> {
 
     pub fn turn(&mut self, input: &str, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
         if let Err(err) = self.reload_memory() {
-            return Err(format!("no se pudo leer la memoria: {err}").into());
+            return Err(format!("could not read memory: {err}").into());
         }
         let id = self
             .context
@@ -401,7 +393,7 @@ impl<M: ChatModel> Agent<M> {
             Err(err) if err.is::<Cancelled>() => {
                 self.context.add(vec![json!({
                     "role": "assistant",
-                    "content": "[turno cancelado por el usuario]"
+                    "content": "[turn cancelled by the user]"
                 })]);
                 Err(err)
             }
@@ -441,7 +433,7 @@ impl<M: ChatModel> Agent<M> {
             }
             self.context.add(group);
         }
-        Ok("Límite de pasos alcanzado.".to_string())
+        Ok("Step limit reached.".to_string())
     }
 
     fn apply_queued_ops(&mut self) {
@@ -481,7 +473,7 @@ impl<M: ChatModel> Agent<M> {
         } else if self.mcp.has(name) {
             self.run_mcp(name, arguments, ui)
         } else {
-            format!("Error: herramienta desconocida {name}")
+            format!("Error: unknown tool {name}")
         };
         ui.tool_output(&output);
         output
@@ -489,15 +481,15 @@ impl<M: ChatModel> Agent<M> {
 
     fn run_command(&self, args: &Value, ui: &mut dyn Ui) -> String {
         let Some(command) = args["command"].as_str() else {
-            return "Error: falta el argumento command".to_string();
+            return "Error: missing command argument".to_string();
         };
 
         ui.tool_call(&format!("$ {command}"));
         if self.cancel.load(Ordering::SeqCst) {
-            return "Cancelado por el usuario.".to_string();
+            return "Cancelled by the user.".to_string();
         }
         if !self.auto_yes && !is_context_command(command) && !ui.approve(command) {
-            return "El usuario rechazó este comando.".to_string();
+            return "The user rejected this command.".to_string();
         }
         run_bash(command, &self.session.env(), COMMAND_TIMEOUT, &self.cancel)
     }
@@ -511,7 +503,7 @@ impl<M: ChatModel> Agent<M> {
         let label = format!("mcp: {name} {arguments}");
         ui.tool_call(&label);
         if !self.auto_yes && !ui.approve(&label) {
-            return "El usuario rechazó este comando.".to_string();
+            return "The user rejected this command.".to_string();
         }
         self.mcp.call(name, arguments)
     }
@@ -574,7 +566,7 @@ mod tests {
         let session = Session::create().unwrap();
         let skill = Skill {
             name: "demo".to_string(),
-            description: "Haz algo".to_string(),
+            description: "Do something".to_string(),
             path: "/skills/demo/SKILL.md".into(),
             model_invocable: true,
             origin: crate::skills::Origin::Global,
@@ -583,7 +575,7 @@ mod tests {
         assert!(agent.skills_enabled().is_empty());
         assert!(!agent.prompt().contains("# Skills"));
         agent.set_skills(BTreeSet::from(["demo".to_string()]));
-        assert!(agent.prompt().contains("- demo: Haz algo"));
+        assert!(agent.prompt().contains("- demo: Do something"));
         agent.set_skills(BTreeSet::new());
         assert!(!agent.prompt().contains("# Skills"));
     }
@@ -736,7 +728,7 @@ mod tests {
                 .replies
                 .borrow_mut()
                 .pop_front()
-                .ok_or("no quedan respuestas guardadas")?;
+                .ok_or("no saved replies left")?;
             next.map(|message| Reply { message, cost: 0.0 })
                 .map_err(Into::into)
         }
@@ -805,7 +797,7 @@ mod tests {
         assert!(err.is::<Cancelled>());
         let messages = agent.context.messages();
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[1]["content"], "[turno cancelado por el usuario]");
+        assert_eq!(messages[1]["content"], "[turn cancelled by the user]");
     }
 
     #[test]
@@ -813,8 +805,8 @@ mod tests {
         let replies = (0..MAX_STEPS).map(|_| bash_reply("true")).collect();
         let mut agent = scripted(replies);
         assert_eq!(
-            agent.turn("bucle", &mut PlainUi).unwrap(),
-            "Límite de pasos alcanzado."
+            agent.turn("loop", &mut PlainUi).unwrap(),
+            "Step limit reached."
         );
     }
 

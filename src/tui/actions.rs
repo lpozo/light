@@ -56,20 +56,20 @@ impl App {
                 if self.busy {
                     self.push(
                         Kind::Info,
-                        "Espera a que termine el turno para retomar una conversación.",
+                        "Wait for the turn to finish before resuming a conversation.",
                     );
                 } else {
                     self.send(Action::Command(Command::Resume(reference)));
                 }
             }
             Command::Compact => {
-                self.start_work("Compactando la conversación…", Command::Compact);
+                self.start_work("Summarizing the conversation…", Command::Compact);
             }
             Command::Provider => {
                 if self.busy {
                     self.push(
                         Kind::Info,
-                        "Espera a que termine el turno para añadir un proveedor.",
+                        "Wait for the turn to finish before adding a provider.",
                     );
                 } else {
                     self.provider_form = Some(self.open_provider_form());
@@ -83,11 +83,11 @@ impl App {
                 if self.busy {
                     self.push(
                         Kind::Info,
-                        "Espera a que termine el turno para pedir sugerencias.",
+                        "Wait for the turn to finish before requesting suggestions.",
                     );
                 } else {
                     self.start_work(
-                        "Buscando recuerdos en la conversación…",
+                        "Looking for memories in the conversation…",
                         Command::MemorySuggest,
                     );
                 }

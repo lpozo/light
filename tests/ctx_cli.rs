@@ -76,18 +76,18 @@ fn drop_queues_an_operation() {
 #[test]
 fn summarize_queues_text_after_separator() {
     let session = Session::new("summarize");
-    let output = session.ctx(&["summarize", "2", "--", "resumen", "de", "prueba"]);
+    let output = session.ctx(&["summarize", "2", "--", "summary", "of", "test"]);
     assert!(output.status.success());
     assert_eq!(
         session.ops(),
-        "{\"op\":\"summarize\",\"ids\":[2],\"text\":\"resumen de prueba\"}\n"
+        "{\"op\":\"summarize\",\"ids\":[2],\"text\":\"summary of test\"}\n"
     );
 }
 
 #[test]
 fn summarize_without_separator_is_a_usage_error() {
     let session = Session::new("usage");
-    let output = session.ctx(&["summarize", "2", "resumen"]);
+    let output = session.ctx(&["summarize", "2", "summary"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(session.ops().is_empty());
 }

@@ -13,15 +13,15 @@ const BLANK_MARK: &str = "            ";
 
 pub fn info(model: &str, has_providers: bool, dir: &str) -> Vec<String> {
     let model_line = if has_providers {
-        format!("modelo: {model}")
+        format!("model: {model}")
     } else {
-        "sin proveedores: añade uno con /provider".to_string()
+        "no providers: add one with /provider".to_string()
     };
     vec![
         format!("light v{}", env!("CARGO_PKG_VERSION")),
         model_line,
         shorten_home(dir, env::var("HOME").ok().as_deref()),
-        "/help para ver los comandos".to_string(),
+        "/help for commands".to_string(),
     ]
 }
 
@@ -48,10 +48,10 @@ mod tests {
 
     #[test]
     fn info_starts_with_the_version_and_the_model() {
-        let lines = info("qwen3", true, "/tmp/proyecto");
+        let lines = info("qwen3", true, "/tmp/project");
         assert!(lines[0].starts_with("light v"));
-        assert_eq!(lines[1], "modelo: qwen3");
-        assert_eq!(lines[2], "/tmp/proyecto");
+        assert_eq!(lines[1], "model: qwen3");
+        assert_eq!(lines[2], "/tmp/project");
     }
 
     #[test]
@@ -63,8 +63,8 @@ mod tests {
     #[test]
     fn the_home_directory_is_shown_as_tilde() {
         assert_eq!(
-            shorten_home("/Users/ana/proyecto", Some("/Users/ana")),
-            "~/proyecto"
+            shorten_home("/Users/ana/project", Some("/Users/ana")),
+            "~/project"
         );
         assert_eq!(shorten_home("/Users/ana", Some("/Users/ana")), "~");
         assert_eq!(
@@ -84,9 +84,9 @@ mod tests {
 
     #[test]
     fn plain_puts_the_info_next_to_the_mark() {
-        let lines = plain(&["uno".to_string()]);
+        let lines = plain(&["one".to_string()]);
         assert_eq!(lines.len(), MARK.len());
-        assert_eq!(lines[0], format!("{}uno", MARK[0]));
+        assert_eq!(lines[0], format!("{}one", MARK[0]));
         assert_eq!(lines[1], MARK[1]);
     }
 }

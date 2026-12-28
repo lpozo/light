@@ -17,41 +17,41 @@ pub enum Command {
 const CATALOG: &[(&str, &str)] = &[
     (
         "/new",
-        "conversación nueva: sesión nueva, presupuesto a cero",
+        "new conversation: new session, budget reset to zero",
     ),
     (
         "/resume",
-        "lista las conversaciones guardadas o retoma una (/resume <número>)",
+        "lists saved conversations or resumes one (/resume <number>)",
     ),
-    ("/compact", "resume la conversación para liberar contexto"),
+    ("/compact", "summarizes the conversation to free context"),
     (
         "/model",
-        "lista los modelos o cambia de modelo (/model [proveedor] [modelo])",
+        "lists models or switches model (/model [provider] [model])",
     ),
     (
         "/memory",
-        "recuerdos sobre ti: list, add <texto>, del <número>, suggest, accept <números>",
+        "memories about you: list, add <text>, del <number>, suggest, accept <numbers>",
     ),
-    ("/provider", "añade un proveedor"),
+    ("/provider", "adds a provider"),
     (
         "/mcp",
-        "lista los servidores MCP, los activa o desactiva (/mcp [on|off [nombre...]]) o añade uno (/mcp add ...)",
+        "lists MCP servers, enables or disables them (/mcp [on|off [name...]]) or adds one (/mcp add ...)",
     ),
-    ("/clear", "borra la pantalla y el contexto del modelo"),
+    ("/clear", "clears the screen and the model's context"),
     (
         "/skills",
-        "lista los skills y los activa o desactiva para el modelo (/skills [on|off] [global|local|all|nombre...])",
+        "lists skills and enables or disables them for the model (/skills [on|off] [global|local|all|name...])",
     ),
     (
         "/skill",
-        "usa un skill, con una tarea opcional (/skill <nombre> [tarea])",
+        "uses a skill, with an optional task (/skill <name> [task])",
     ),
-    ("/help", "muestra la ayuda"),
-    ("/exit", "sale"),
+    ("/help", "shows the help"),
+    ("/exit", "exits"),
 ];
 
 pub fn help_text() -> String {
-    let mut text = String::from("Comandos:");
+    let mut text = String::from("Commands:");
     for (name, description) in CATALOG {
         text.push_str(&format!("\n  {name:<10} {description}"));
     }
