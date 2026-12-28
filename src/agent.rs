@@ -1,5 +1,5 @@
 use crate::budget::Budget;
-use crate::client::Client;
+use crate::client::{ChatModel, Client};
 use crate::context::{Context, SUMMARY_PREFIX};
 use crate::conversation::{self, Message};
 use crate::error::Cancelled;
@@ -56,8 +56,8 @@ such as passwords, keys or health details, unless the user explicitly asked you 
 facts already in your memory. Write each fact as one short sentence in the user's language, one per line, \
 prefixed with \"- \". If there is nothing worth remembering, reply with exactly NONE. Reply only with the list.";
 
-pub struct Agent {
-    client: Client,
+pub struct Agent<M: ChatModel = Client> {
+    model: M,
     session: Session,
     context: Context,
     auto_yes: bool,
@@ -76,9 +76,35 @@ pub struct Agent {
     suggestions: Vec<String>,
 }
 
-impl Agent {
+impl Agent<Client> {
+    pub fn model(&self) -> &str {
+        &self.model.model
+    }
+
+    pub fn model_command(&mut self, args: &str) -> String {
+        models::command(&mut self.model, args)
+    }
+
+    pub fn catalog(&self) -> models::Catalog {
+        models::catalog(&self.model)
+    }
+
+    pub fn has_providers(&self) -> bool {
+        !self.model.provider_names().is_empty()
+    }
+
+    pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
+        self.model.add_provider(config)
+    }
+
+    pub fn select_model(&mut self, provider: &str, model: &str) -> String {
+        models::select(&mut self.model, provider, model)
+    }
+}
+
+impl<M: ChatModel> Agent<M> {
     pub fn new(
-        client: Client,
+        model: M,
         session: Session,
         auto_yes: bool,
         context_limit: usize,
@@ -88,7 +114,7 @@ impl Agent {
         let mut tools = vec![bash_tool()];
         tools.extend(mcp.definitions());
         Self {
-            client,
+            model,
             session,
             context: Context::default(),
             auto_yes,
@@ -202,7 +228,7 @@ they help; do not recite them unless they are relevant.\n",
         messages.push(json!({ "role": "user", "content": SUGGEST_PROMPT }));
 
         let reply = self
-            .client
+            .model
             .chat(&messages, &[], &self.cancel, &mut |_: &str| {})?;
         self.spend += reply.cost;
         let text = strip_reasoning(reply.message["content"].as_str().unwrap_or_default());
@@ -250,30 +276,6 @@ they help; do not recite them unless they are relevant.\n",
     pub fn clear(&mut self) -> io::Result<()> {
         self.context.clear();
         self.save()
-    }
-
-    pub fn model(&self) -> &str {
-        &self.client.model
-    }
-
-    pub fn model_command(&mut self, args: &str) -> String {
-        models::command(&mut self.client, args)
-    }
-
-    pub fn catalog(&self) -> models::Catalog {
-        models::catalog(&self.client)
-    }
-
-    pub fn has_providers(&self) -> bool {
-        !self.client.provider_names().is_empty()
-    }
-
-    pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
-        self.client.add_provider(config)
-    }
-
-    pub fn select_model(&mut self, provider: &str, model: &str) -> String {
-        models::select(&mut self.client, provider, model)
     }
 
     pub fn new_conversation(&mut self) -> io::Result<String> {
@@ -384,7 +386,7 @@ they help; do not recite them unless they are relevant.\n",
         messages.push(json!({ "role": "user", "content": COMPACT_PROMPT }));
 
         let reply = self
-            .client
+            .model
             .chat(&messages, &[], &self.cancel, &mut |delta| {
                 ui.text_delta(delta)
             })?;
@@ -474,7 +476,7 @@ they help; do not recite them unless they are relevant.\n",
             .write_state(self.context.describe(), budget.clone())?;
 
         let reply = self
-            .client
+            .model
             .chat(&messages, &self.tools, &self.cancel, &mut |delta| {
                 ui.text_delta(delta)
             })?;
@@ -587,7 +589,10 @@ fn is_context_command(command: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::Reply;
     use crate::ui::PlainUi;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
 
     #[test]
     fn skills_index_is_sent_only_when_enabled() {
@@ -781,6 +786,104 @@ mod tests {
                 .memory_suggest()
                 .unwrap()
                 .contains("No hay conversación")
+        );
+    }
+
+    struct Scripted {
+        replies: RefCell<VecDeque<Result<Value, String>>>,
+    }
+
+    impl ChatModel for Scripted {
+        fn chat(
+            &self,
+            _messages: &[Value],
+            _tools: &[Value],
+            _cancel: &AtomicBool,
+            _on_text: &mut dyn FnMut(&str),
+        ) -> Result<Reply, Box<dyn Error>> {
+            let next = self
+                .replies
+                .borrow_mut()
+                .pop_front()
+                .ok_or("no quedan respuestas guardadas")?;
+            next.map(|message| Reply { message, cost: 0.0 })
+                .map_err(Into::into)
+        }
+    }
+
+    fn scripted(replies: Vec<Result<Value, String>>) -> Agent<Scripted> {
+        Agent::new(
+            Scripted {
+                replies: RefCell::new(replies.into()),
+            },
+            Session::create().unwrap(),
+            true,
+            1000,
+            Mcp::default(),
+            Vec::new(),
+        )
+    }
+
+    fn text_reply(text: &str) -> Result<Value, String> {
+        Ok(json!({ "role": "assistant", "content": text }))
+    }
+
+    fn bash_reply(command: &str) -> Result<Value, String> {
+        Ok(json!({
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "c1",
+                "type": "function",
+                "function": {
+                    "name": "bash",
+                    "arguments": json!({ "command": command }).to_string()
+                }
+            }]
+        }))
+    }
+
+    #[test]
+    fn a_turn_without_tools_returns_the_reply() {
+        let mut agent = scripted(vec![text_reply("hola")]);
+        assert_eq!(agent.turn("buenas", &mut PlainUi).unwrap(), "hola");
+        assert_eq!(agent.context.messages().len(), 2);
+    }
+
+    #[test]
+    fn tool_output_goes_back_to_the_model() {
+        let mut agent = scripted(vec![bash_reply("echo listo"), text_reply("fin")]);
+        assert_eq!(agent.turn("ejecuta", &mut PlainUi).unwrap(), "fin");
+        let messages = agent.context.messages();
+        assert_eq!(messages[2]["role"], "tool");
+        assert!(messages[2]["content"].as_str().unwrap().contains("listo"));
+    }
+
+    #[test]
+    fn a_failed_turn_leaves_no_trace_in_the_context() {
+        let mut agent = scripted(vec![Err("boom".to_string())]);
+        assert!(agent.turn("hola", &mut PlainUi).is_err());
+        assert!(agent.context.is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_turn_is_recorded_as_cancelled() {
+        let mut agent = scripted(Vec::new());
+        agent.cancel_flag().store(true, Ordering::SeqCst);
+        let err = agent.turn("hola", &mut PlainUi).unwrap_err();
+        assert!(err.is::<Cancelled>());
+        let messages = agent.context.messages();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1]["content"], "[turno cancelado por el usuario]");
+    }
+
+    #[test]
+    fn a_turn_stops_after_the_maximum_number_of_steps() {
+        let replies = (0..MAX_STEPS).map(|_| bash_reply("true")).collect();
+        let mut agent = scripted(replies);
+        assert_eq!(
+            agent.turn("bucle", &mut PlainUi).unwrap(),
+            "Límite de pasos alcanzado."
         );
     }
 
