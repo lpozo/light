@@ -13,7 +13,7 @@ use crate::skills::{self, Skill};
 use crate::tools::{bash_tool, run_bash};
 use crate::ui::Ui;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
@@ -207,7 +207,12 @@ impl<M: ChatModel> Agent<M> {
         Ok(())
     }
 
-    pub fn add_mcp_server(&mut self, name: &str, config: ServerConfig) -> Result<String, String> {
+    pub fn add_mcp_server(
+        &mut self,
+        name: &str,
+        config: ServerConfig,
+        activate: bool,
+    ) -> Result<String, String> {
         let Some(path) = self.mcp_config.clone() else {
             return Err("No se guarda la configuración de MCP.".to_string());
         };
@@ -215,16 +220,70 @@ impl<M: ChatModel> Agent<M> {
         if saved.contains_key(name) || self.mcp.knows(name) {
             return Err(format!("Ya hay un servidor MCP «{name}»."));
         }
+        if !activate {
+            mcp::save_server(&path, name, &config).map_err(|err| {
+                format!(
+                    "No se pudo guardar el servidor en {}: {err}",
+                    path.display()
+                )
+            })?;
+            self.mcp.queue(name, config);
+            return Ok(format!(
+                "Servidor MCP «{name}» guardado. Actívalo con /mcp on {name}."
+            ));
+        }
+        self.mcp.queue(name, config.clone());
+        let warnings = match self.mcp.enable(&[name.to_string()]) {
+            Ok(warnings) => warnings,
+            Err(err) => {
+                self.mcp.forget(name);
+                return Err(err);
+            }
+        };
+        if let Some(warning) = warnings.first() {
+            self.mcp.forget(name);
+            let reason = warning
+                .strip_prefix(&format!("{name}: "))
+                .unwrap_or(warning);
+            return Err(format!("No se pudo conectar: {reason}"));
+        }
+        self.tools = tool_definitions(&self.mcp);
+        let tools = self
+            .mcp
+            .status()
+            .into_iter()
+            .find(|status| status.name == name)
+            .map_or(0, |status| status.tools);
         mcp::save_server(&path, name, &config).map_err(|err| {
             format!(
-                "No se pudo guardar el servidor en {}: {err}",
+                "«{name}» está conectado en esta sesión, pero no se pudo guardar en {}: {err}",
                 path.display()
             )
         })?;
-        self.mcp.queue(name, config);
         Ok(format!(
-            "Servidor MCP «{name}» guardado. Actívalo con /mcp on {name}."
+            "Servidor MCP «{name}» conectado: {tools} herramienta(s)."
         ))
+    }
+
+    pub fn add_mcp_url(&mut self, url: &str, token_env: Option<String>) -> Result<String, String> {
+        let host = mcp::host_of(url)?;
+        let name = self.free_server_name(&host)?;
+        self.add_mcp_server(&name, ServerConfig::http(url, token_env.as_deref()), true)
+    }
+
+    fn free_server_name(&self, base: &str) -> Result<String, String> {
+        let saved = match &self.mcp_config {
+            Some(path) => mcp::read_config(path).map_err(|err| err.to_string())?,
+            None => BTreeMap::new(),
+        };
+        let taken = |name: &str| saved.contains_key(name) || self.mcp.knows(name);
+        let mut name = base.to_string();
+        let mut number = 2;
+        while taken(&name) {
+            name = format!("{base}-{number}");
+            number += 1;
+        }
+        Ok(name)
     }
 
     pub fn skills_enabled(&self) -> &BTreeSet<String> {
