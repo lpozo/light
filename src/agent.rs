@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const SYSTEM_PROMPT: &str = "You are a personal assistant running in the user's terminal. \
+const SYSTEM_PROMPT: &str = "You are light, a personal assistant running in the user's terminal. \
 Your only tool is bash, which runs shell commands on the user's machine. Use it to read and write \
 files, search, run programs and inspect the system. Work in small steps: run one command, read the \
 result, then decide the next step. Reply to the user in their language.
@@ -586,6 +586,19 @@ mod tests {
         assert!(agent.prompt().contains("- demo: Haz algo"));
         agent.set_skills(BTreeSet::new());
         assert!(!agent.prompt().contains("# Skills"));
+    }
+
+    #[test]
+    fn the_system_prompt_names_the_agent() {
+        let agent = Agent::new(
+            Client::for_tests(),
+            Session::create().unwrap(),
+            true,
+            1000,
+            Mcp::default(),
+            vec![],
+        );
+        assert!(agent.prompt().starts_with("You are light, "));
     }
 
     #[test]
