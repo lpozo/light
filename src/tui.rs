@@ -7,7 +7,10 @@ use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
 use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Scope, Skill};
 use crate::ui::{ChannelUi, Outcome, UiMsg};
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseEventKind,
+};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -24,6 +27,7 @@ use std::thread;
 use std::time::Duration;
 
 const PREVIEW_LINES: usize = 5;
+const WHEEL_LINES: usize = 3;
 const MAX_COMPOSER_ROWS: usize = 6;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const HELP: &str = "Atajos:
@@ -182,9 +186,11 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let result = ratatui::crossterm::execute!(
         io::stdout(),
-        ratatui::crossterm::terminal::Clear(ratatui::crossterm::terminal::ClearType::All)
+        ratatui::crossterm::terminal::Clear(ratatui::crossterm::terminal::ClearType::All),
+        EnableMouseCapture
     )
     .and_then(|_| app.run(&mut terminal));
+    let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
@@ -355,14 +361,23 @@ impl App {
             self.drain_events();
             self.tick = self.tick.wrapping_add(1);
             terminal.draw(|frame| self.render(frame))?;
-            if event::poll(Duration::from_millis(100))?
-                && let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                self.on_key(key);
+            if event::poll(Duration::from_millis(100))? {
+                self.on_event(event::read()?);
             }
         }
         Ok(())
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key),
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollUp => self.scroll += WHEEL_LINES,
+                MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(WHEEL_LINES),
+                _ => {}
+            },
+            _ => {}
+        }
     }
 
     fn drain_events(&mut self) {
@@ -1147,6 +1162,7 @@ fn layout_composer(text: &[char], cursor: usize, width: usize) -> (Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::crossterm::event::MouseEvent;
     use std::env;
     use std::fs;
 
@@ -1392,6 +1408,24 @@ mod tests {
         assert!(screen.contains("nuevo proveedor"));
         assert!(screen.contains("Variable de la clave"));
         assert!(screen.contains("Esc cancelar"));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_transcript() {
+        let (mut app, _requests, _events) = app();
+        let wheel = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        app.on_event(wheel(MouseEventKind::ScrollUp));
+        assert_eq!(app.scroll, WHEEL_LINES);
+        app.on_event(wheel(MouseEventKind::ScrollDown));
+        app.on_event(wheel(MouseEventKind::ScrollDown));
+        assert_eq!(app.scroll, 0);
     }
 
     #[test]
