@@ -445,3 +445,83 @@ fn the_shortcuts_are_listed_by_help() {
     assert!(help.contains("Ctrl+F"));
     assert!(help.contains("/exit"));
 }
+
+static COPIED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn record_copy(text: &str) -> Result<(), String> {
+    *COPIED.lock().unwrap() = text.to_string();
+    Ok(())
+}
+
+fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+#[test]
+fn dragging_over_a_message_copies_it_without_the_wrap_breaks() {
+    let (mut app, _requests, _events) = app_with(true);
+    app.copy = record_copy;
+    app.push(
+        Kind::Error,
+        "No se pudo conectar: el servidor pide autenticación (401): añade --token-env con una variable que tenga el token",
+    );
+    let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let view = app.view.get();
+    let bottom = view.y + view.height as u16 - 1;
+    app.on_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        view.x,
+        view.y,
+    ));
+    app.on_event(mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        view.x + 60,
+        bottom,
+    ));
+    app.on_event(mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        view.x + 60,
+        bottom,
+    ));
+    let copied = COPIED.lock().unwrap().clone();
+    assert!(
+        copied.starts_with("Error: No se pudo conectar"),
+        "{copied:?}"
+    );
+    assert!(
+        copied.contains("añade --token-env con una variable que tenga el token"),
+        "{copied:?}"
+    );
+    assert!(copied.contains("pide autenticación"), "{copied:?}");
+    assert!(
+        app.entries
+            .last()
+            .unwrap()
+            .text
+            .starts_with("Copiado al portapapeles")
+    );
+}
+
+#[test]
+fn a_plain_click_selects_nothing_and_copies_nothing() {
+    let (mut app, _requests, _events) = app_with(true);
+    app.copy = record_copy;
+    app.push(Kind::Info, "hola");
+    let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let view = app.view.get();
+    app.on_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        view.x,
+        view.y,
+    ));
+    app.on_event(mouse(MouseEventKind::Up(MouseButton::Left), view.x, view.y));
+    assert!(app.selection.is_none());
+    assert_eq!(app.entries.len(), 1);
+}

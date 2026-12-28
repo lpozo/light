@@ -1,32 +1,35 @@
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap_rows(text: &str, width: usize) -> Vec<(String, bool)> {
     let width = width.max(1);
     let mut rows = Vec::new();
     for line in text.lines() {
         let mut row = String::new();
         let mut row_len = 0;
+        let mut soft = false;
         for token in tokens(line) {
             let len = token.chars().count();
             if row_len > 0 && row_len + len > width {
-                rows.push(row.trim_end().to_string());
+                rows.push((row.trim_end().to_string(), soft));
                 row.clear();
                 row_len = 0;
+                soft = true;
                 if token.starts_with(' ') {
                     continue;
                 }
             }
             for c in token.chars() {
                 if row_len == width {
-                    rows.push(std::mem::take(&mut row));
+                    rows.push((std::mem::take(&mut row), soft));
                     row_len = 0;
+                    soft = true;
                 }
                 row.push(c);
                 row_len += 1;
             }
         }
-        rows.push(row.trim_end().to_string());
+        rows.push((row.trim_end().to_string(), soft));
     }
     if rows.is_empty() {
-        rows.push(String::new());
+        rows.push((String::new(), false));
     }
     rows
 }
@@ -90,6 +93,30 @@ pub(super) fn layout_composer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wrap(text: &str, width: usize) -> Vec<String> {
+        wrap_rows(text, width)
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    #[test]
+    fn wrap_rows_marks_the_rows_that_continue_a_wrapped_line() {
+        assert_eq!(
+            wrap_rows(
+                "uno dos tres
+cuatro",
+                7
+            ),
+            [
+                ("uno dos".to_string(), false),
+                ("tres".to_string(), true),
+                ("cuatro".to_string(), false),
+            ]
+        );
+    }
+
     #[test]
     fn wrap_breaks_between_words() {
         assert_eq!(wrap("uno dos tres", 7), ["uno dos", "tres"]);
