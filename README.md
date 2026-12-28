@@ -65,7 +65,9 @@ Atajos:
 | `Enter` | Enviar el mensaje |
 | `Alt+Enter` o `Ctrl+J` | Nueva línea en el mensaje |
 | `↑` / `↓` | Historial de mensajes (si el mensaje tiene una sola línea) |
-| `PgUp` / `PgDn` | Desplazar la transcripción |
+| `PgUp` / `PgDn` | Desplazar la transcripción media pantalla |
+| `Ctrl+Home` / `Ctrl+End` | Ir al principio / volver al final (al volver al final se reanuda el seguimiento de la salida) |
+| Rueda del ratón | Desplazar la transcripción |
 | `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
 | `Ctrl+O` | Expandir o contraer las salidas de herramientas |
 | `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |

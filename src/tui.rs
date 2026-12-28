@@ -151,6 +151,13 @@ impl Picker {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct View {
+    width: usize,
+    height: usize,
+    max_scroll: usize,
+}
+
 pub struct App {
     entries: Vec<Entry>,
     composer: Vec<char>,
@@ -163,6 +170,7 @@ pub struct App {
     skills_scope: Scope,
     tick: usize,
     scroll: usize,
+    view: Cell<View>,
     expand: bool,
     approval: Option<Approval>,
     picker: Option<Picker>,
@@ -326,6 +334,7 @@ impl App {
             skills_scope: info.skills_scope,
             tick: 0,
             scroll: 0,
+            view: Cell::new(View::default()),
             expand: false,
             approval: None,
             picker: None,
@@ -358,7 +367,13 @@ impl App {
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         while !self.should_quit {
+            let before = if self.scroll > 0 {
+                self.line_count()
+            } else {
+                0
+            };
             self.drain_events();
+            self.keep_position(before);
             self.tick = self.tick.wrapping_add(1);
             terminal.draw(|frame| self.render(frame))?;
             if event::poll(Duration::from_millis(100))? {
@@ -372,7 +387,7 @@ impl App {
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key),
             Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollUp => self.scroll += WHEEL_LINES,
+                MouseEventKind::ScrollUp => self.scroll_up(WHEEL_LINES),
                 MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(WHEEL_LINES),
                 _ => {}
             },
@@ -470,6 +485,28 @@ impl App {
         });
     }
 
+    fn line_count(&self) -> usize {
+        let width = self.view.get().width;
+        if width == 0 {
+            return 0;
+        }
+        self.transcript_lines(width).len()
+    }
+
+    fn keep_position(&mut self, before: usize) {
+        if self.scroll > 0 {
+            self.scroll += self.line_count().saturating_sub(before);
+        }
+    }
+
+    fn scroll_up(&mut self, lines: usize) {
+        self.scroll = (self.scroll + lines).min(self.view.get().max_scroll);
+    }
+
+    fn page(&self) -> usize {
+        (self.view.get().height / 2).max(1)
+    }
+
     fn on_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
@@ -500,18 +537,23 @@ impl App {
             KeyCode::Esc => self.cancel_turn(),
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
-            KeyCode::Char('l') if ctrl => self.entries.clear(),
+            KeyCode::Char('l') if ctrl => {
+                self.entries.clear();
+                self.scroll = 0;
+            }
             KeyCode::Char(c) if !ctrl => self.insert(c),
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete(),
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.composer.len()),
+            KeyCode::Home if ctrl => self.scroll = self.view.get().max_scroll,
+            KeyCode::End if ctrl => self.scroll = 0,
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.composer.len(),
             KeyCode::Up => self.history_prev(),
             KeyCode::Down => self.history_next(),
-            KeyCode::PageUp => self.scroll += 10,
-            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::PageUp => self.scroll_up(self.page()),
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(self.page()),
             _ => {}
         }
     }
@@ -585,11 +627,13 @@ impl App {
             Some(Command::Exit) => self.should_quit = true,
             Some(Command::Clear) => {
                 self.entries.clear();
+                self.scroll = 0;
                 let _ = self.requests.send(Request::Clear);
                 self.push(Kind::Info, "Conversación borrada.");
             }
             Some(Command::New) => {
                 self.entries.clear();
+                self.scroll = 0;
                 let _ = self.requests.send(Request::New);
             }
             Some(Command::Compact) => {
@@ -703,11 +747,17 @@ impl App {
         self.render_transcript(frame, transcript);
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
         self.render_status(frame, status);
-        frame.render_widget(
+        let up = self.scroll.min(self.view.get().max_scroll);
+        let hint_line = if up > 0 {
+            Paragraph::new(format!(
+                " ↑ {up} líneas arriba · Ctrl+End vuelve al final · Ctrl+Home inicio"
+            ))
+            .style(Style::new().yellow().bold())
+        } else {
             Paragraph::new(" Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir")
-                .style(Style::new().dim()),
-            hints,
-        );
+                .style(Style::new().dim())
+        };
+        frame.render_widget(hint_line, hints);
         if let Some(picker) = &self.picker {
             render_picker(frame, transcript, picker);
         }
@@ -788,6 +838,11 @@ impl App {
         let lines = self.transcript_lines(width);
         let visible = area.height as usize;
         let max_scroll = lines.len().saturating_sub(visible);
+        self.view.set(View {
+            width,
+            height: visible,
+            max_scroll,
+        });
         let end = lines.len() - self.scroll.min(max_scroll);
         let start = end.saturating_sub(visible);
         frame.render_widget(Paragraph::new(lines[start..end].to_vec()), area);
@@ -1410,9 +1465,23 @@ mod tests {
         assert!(screen.contains("Esc cancelar"));
     }
 
+    fn long_transcript() -> App {
+        let (mut app, _requests, _events) = app();
+        for n in 0..40 {
+            app.push(Kind::Info, format!("línea {n}"));
+        }
+        draw(&app);
+        app
+    }
+
+    fn draw(app: &App) {
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+    }
+
     #[test]
     fn the_wheel_scrolls_the_transcript() {
-        let (mut app, _requests, _events) = app();
+        let mut app = long_transcript();
         let wheel = |kind| {
             Event::Mouse(MouseEvent {
                 kind,
@@ -1425,6 +1494,57 @@ mod tests {
         assert_eq!(app.scroll, WHEEL_LINES);
         app.on_event(wheel(MouseEventKind::ScrollDown));
         app.on_event(wheel(MouseEventKind::ScrollDown));
+        assert_eq!(app.scroll, 0);
+    }
+
+    #[test]
+    fn scrolling_stops_at_the_ends_and_ctrl_end_returns_to_the_bottom() {
+        let mut app = long_transcript();
+        let max = app.view.get().max_scroll;
+        assert!(max > 0);
+        press(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+        assert_eq!(app.scroll, max);
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(app.scroll, max);
+        press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+        assert_eq!(app.scroll, 0);
+    }
+
+    #[test]
+    fn scrolled_view_shows_the_position_and_how_to_return() {
+        let mut app = long_transcript();
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("líneas arriba"));
+        assert!(screen.contains("Ctrl+End"));
+    }
+
+    #[test]
+    fn new_output_keeps_a_scrolled_view_on_the_same_lines() {
+        let mut app = long_transcript();
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        let scrolled = app.scroll;
+        let before = app.line_count();
+        app.push(Kind::Info, "nueva línea");
+        app.keep_position(before);
+        assert_eq!(app.scroll, scrolled + (app.line_count() - before));
+        assert!(app.scroll > scrolled);
+    }
+
+    #[test]
+    fn new_output_follows_the_bottom_when_not_scrolled() {
+        let mut app = long_transcript();
+        let before = app.line_count();
+        app.push(Kind::Info, "nueva línea");
+        app.keep_position(before);
         assert_eq!(app.scroll, 0);
     }
 
