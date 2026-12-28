@@ -37,6 +37,17 @@ impl Ui for PlainUi {
     }
 }
 
+pub enum Reply {
+    Text(String),
+    Info(String),
+    Error(String),
+    Cancelled,
+    Catalog(Catalog),
+    Started(String),
+    Resumed(Vec<Message>),
+    Quit,
+}
+
 pub enum UiMsg {
     TextDelta(String),
     ToolCall(String),
@@ -45,27 +56,11 @@ pub enum UiMsg {
         label: String,
         reply: Sender<bool>,
     },
-    Done {
-        outcome: Outcome,
+    Finished {
+        reply: Reply,
         budget: Budget,
+        model: Option<String>,
     },
-    Reset {
-        budget: Budget,
-        session_dir: String,
-    },
-    Resumed {
-        budget: Budget,
-        history: Vec<Message>,
-    },
-    Info(String),
-    Model(String),
-    Catalog(Catalog),
-}
-
-pub enum Outcome {
-    Text(String),
-    Cancelled,
-    Failed(String),
 }
 
 pub struct ChannelUi(pub Sender<UiMsg>);
