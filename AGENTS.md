@@ -16,24 +16,33 @@ Guía para agentes de código que trabajen en este repositorio.
 
 ```
 src/
-  main.rs      punto de entrada: REPL, o subcomando `ctx` si se invoca como `light ctx`
-  client.rs    cliente HTTP para /chat/completions
+  main.rs      punto de entrada: REPL (--plain) o TUI, o subcomando `ctx` si se invoca como `light ctx`
+  dispatch.rs  enruta cada línea (skill, comando o turno) y ejecuta la acción; devuelve una `ui::Reply`. Lo usan el REPL y la TUI
+  agent.rs     bucle del agente (genérico sobre `ChatModel`): turnos, herramientas, confirmaciones, compactación y presupuesto
+  client.rs    trait `ChatModel` y cliente HTTP para /chat/completions; registro de proveedores y su guardado explícito
+  stream.rs    parser del stream SSE de /chat/completions
   providers.rs configuración de proveedores (providers.json) y último modelo elegido (state.json)
   provider_form.rs campos y validación del formulario /provider (sin dibujar)
-  models.rs    listado y selección de modelos (/model)
-  agent.rs     bucle del agente: llamadas al modelo, herramientas y confirmaciones
+  models.rs    catálogo de modelos por proveedor, listado y selección (/model)
   budget.rs    presupuesto (tiempo, coste, tokens) y su formato
   markdown.rs  render de Markdown (pulldown-cmark) a líneas de ratatui
   skills.rs    descubrimiento de skills (SKILL.md), índice del prompt y /skill
-  commands.rs  comandos de barra (/new, /compact, /model, /provider, /clear, /exit...) para TUI y --plain
-  tui.rs       interfaz ratatui (pantalla completa o inline, según LIGHT_TUI): hilo trabajador, transcripción con scroll y búsqueda, compositor y aprobaciones
-  ui.rs        trait Ui: el agente informa y pide aprobación por ella (consola o TUI)
+  commands.rs  parseo de comandos de barra, catálogo y texto de ayuda
+  tui/         interfaz ratatui (pantalla completa o inline, según LIGHT_TUI): mod.rs guarda el estado y el bucle;
+               actions.rs (envío y comandos), keys.rs, composer.rs (compositor y sugerencias), form.rs (/provider),
+               picker.rs (selector de modelos), search.rs, transcript.rs (scroll y volcado), render.rs, text.rs (maquetado puro)
+  ui.rs        trait `Ui` (el agente informa y pide aprobación) y `Reply`, la respuesta que muestran REPL y TUI
+  error.rs     `Cancelled`: turno cancelado por el usuario
+  journal.rs   `Op` y `Event`: operaciones sobre el contexto y su registro en disco
   context.rs   grupos de contexto y operaciones drop/summarize
   ctx.rs       subcomando `ctx` que el modelo invoca desde bash
   mcp.rs       cliente MCP por stdio (JSON-RPC por líneas) y configuración de servidores
-  session.rs   directorio de sesión, state.json, ops.jsonl y bin/ctx
-  conversation.rs conversaciones guardadas (JSONL en ~/.local/share/light/conversations) y su transcripción
-  memory.rs    recuerdos del usuario (memory.md en ~/.config/light), que van en el prompt de sistema
+  session.rs   directorio de sesión, state.json (tipado: `State`), ops.jsonl y bin/ctx
+  conversation.rs `Store`: conversaciones guardadas (JSONL en ~/.local/share/light/conversations), su transcripción y reanudación
+  memory.rs    `Memory`: recuerdos del usuario (memory.md en ~/.config/light), sugerencias y su bloque del prompt
+  paths.rs     rutas bajo $HOME
+  text.rs      vista previa de texto compartida
+  testing.rs   directorios temporales para los tests (solo en `cargo test`)
   tools.rs     definición y ejecución de la herramienta bash
 tests/
   ctx_cli.rs   tests de integración del subcomando ctx
