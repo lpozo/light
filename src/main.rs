@@ -70,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         skills_scope,
         has_providers,
         providers_path,
+        inline: inline_from_env(),
     };
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
     agent.set_skills(skills_scope);
@@ -80,6 +81,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         tui::run(agent, info)?;
     }
     Ok(())
+}
+
+fn inline_from_env() -> bool {
+    match env::var("LIGHT_TUI").as_deref() {
+        Ok("inline") => true,
+        Ok("fullscreen") | Err(_) => false,
+        Ok(other) => {
+            eprintln!(
+                "LIGHT_TUI debe ser «inline» o «fullscreen», no «{other}»; se usa fullscreen."
+            );
+            false
+        }
+    }
 }
 
 fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
