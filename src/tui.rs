@@ -36,7 +36,8 @@ const MAX_COMPOSER_ROWS: usize = 6;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const HELP: &str = "Atajos:
   Enter enviar · Alt+Enter o Ctrl+J nueva línea
-  ↑/↓ historial (con una sola línea) · PgUp/PgDn desplazar
+  ↑/↓ historial (con una sola línea) · PgUp/PgDn o rueda desplazar
+  Ctrl+Home inicio · Ctrl+End volver al final · Ctrl+F buscar
   Esc cancela el turno en curso · Ctrl+O expandir o contraer salidas
   Ctrl+L limpiar pantalla · Ctrl+C salir
 Comandos:
