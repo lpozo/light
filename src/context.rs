@@ -1,3 +1,4 @@
+use crate::conversation::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -46,14 +47,24 @@ impl Group {
 pub struct Context {
     groups: Vec<Group>,
     next_id: u64,
+    journal: Vec<Event>,
 }
 
 impl Context {
+    pub fn from_events(events: &[Event]) -> Self {
+        let mut context = Self::default();
+        for event in events {
+            context.perform(event);
+        }
+        context
+    }
+
+    pub fn take_journal(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.journal)
+    }
+
     pub fn add(&mut self, messages: Vec<Value>) -> u64 {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.groups.push(Group { id, messages });
-        id
+        self.record(Event::Add { messages })
     }
 
     pub fn messages(&self) -> Vec<Value> {
@@ -71,16 +82,62 @@ impl Context {
         self.groups.is_empty()
     }
 
+    pub fn clear(&mut self) {
+        self.record(Event::Clear);
+    }
+
     pub fn replace_with(&mut self, text: String) {
-        self.groups.clear();
-        self.add(vec![json!({ "role": "user", "content": text })]);
+        self.record(Event::Replace { text });
     }
 
     pub fn remove_from(&mut self, id: u64) {
-        self.groups.retain(|group| group.id < id);
+        self.record(Event::Remove { from: id });
     }
 
     pub fn apply(&mut self, op: Op) {
+        self.record(Event::Op { op });
+    }
+
+    fn record(&mut self, event: Event) -> u64 {
+        let id = self.perform(&event);
+        self.journal.push(event);
+        id
+    }
+
+    fn perform(&mut self, event: &Event) -> u64 {
+        match event {
+            Event::Add { messages } => self.push_group(messages.clone()),
+            Event::Remove { from } => {
+                self.groups.retain(|group| group.id < *from);
+                0
+            }
+            Event::Op { op } => {
+                self.apply_op(op);
+                0
+            }
+            Event::Replace { text } => {
+                self.groups.clear();
+                self.push_group(vec![json!({ "role": "user", "content": text })])
+            }
+            Event::Clear => {
+                self.groups.clear();
+                self.next_id = 0;
+                0
+            }
+            Event::Budget { .. } => 0,
+        }
+    }
+
+    fn push_group(&mut self, messages: Vec<Value>) -> u64 {
+        self.next_id += 1;
+        self.groups.push(Group {
+            id: self.next_id,
+            messages,
+        });
+        self.next_id
+    }
+
+    fn apply_op(&mut self, op: &Op) {
         match op {
             Op::Drop { ids } => self.groups.retain(|group| !ids.contains(&group.id)),
             Op::Summarize { ids, text } => {
@@ -201,5 +258,27 @@ mod tests {
         let described = sample().describe();
         assert_eq!(described["groups"][0]["id"], 1);
         assert_eq!(described["groups"][0]["preview"], "uno");
+    }
+
+    #[test]
+    fn replaying_the_journal_rebuilds_the_same_context() {
+        let mut context = sample();
+        context.apply(Op::Drop { ids: vec![2] });
+        context.replace_with("resumen".to_string());
+        context.add(text("cinco"));
+        let events = context.take_journal();
+        let rebuilt = Context::from_events(&events);
+        assert_eq!(contents(&rebuilt), contents(&context));
+        assert_eq!(rebuilt.describe(), context.describe());
+    }
+
+    #[test]
+    fn clear_is_journaled_and_restarts_the_ids() {
+        let mut context = sample();
+        context.clear();
+        assert!(context.is_empty());
+        assert_eq!(context.add(text("nuevo")), 1);
+        let events = context.take_journal();
+        assert!(matches!(events[4], Event::Clear));
     }
 }

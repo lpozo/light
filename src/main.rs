@@ -3,6 +3,7 @@ mod budget;
 mod client;
 mod commands;
 mod context;
+mod conversation;
 mod ctx;
 mod markdown;
 mod mcp;
@@ -74,6 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
     agent.set_skills(skills_scope);
+    agent.set_store(conversation::default_dir());
 
     if plain {
         run_plain(agent, info)?;
@@ -93,6 +95,14 @@ fn inline_from_env() -> bool {
             );
             false
         }
+    }
+}
+
+fn print_message(message: conversation::Message) {
+    match message {
+        conversation::Message::User(text) => println!("> {text}"),
+        conversation::Message::Assistant(text) => println!("{text}\n"),
+        conversation::Message::Tool { label, .. } => println!("  {label}"),
     }
 }
 
@@ -154,13 +164,31 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
             None => match commands::parse(line) {
                 Some(Command::Exit) => break,
                 Some(Command::Clear) => {
-                    agent.clear();
+                    agent.clear().unwrap_or_else(|err| {
+                        eprintln!("No se pudo guardar la conversación: {err}")
+                    });
                     println!("Conversación borrada.\n");
                     continue;
                 }
                 Some(Command::New) => {
                     let dir = agent.new_conversation()?;
                     println!("Nueva conversación · sesión: {dir}\n");
+                    continue;
+                }
+                Some(Command::Resume(reference)) if reference.is_empty() => {
+                    println!("{}\n", agent.list_conversations());
+                    continue;
+                }
+                Some(Command::Resume(reference)) => {
+                    match agent.resume(&reference) {
+                        Ok(history) => {
+                            for message in history {
+                                print_message(message);
+                            }
+                            println!("\nConversación retomada.\n");
+                        }
+                        Err(err) => eprintln!("Error: {err}\n"),
+                    }
                     continue;
                 }
                 Some(Command::Compact) => {
@@ -173,7 +201,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 }
                 Some(Command::Help) => {
                     println!(
-                        "Comandos: /new, /compact, /model, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                        "Comandos: /new, /resume, /compact, /model, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
                     );
                     continue;
                 }
