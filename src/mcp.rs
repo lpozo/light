@@ -423,7 +423,6 @@ pub struct Mcp {
 
 pub struct ServerStatus {
     pub name: String,
-    pub connected: bool,
     pub enabled: bool,
     pub tools: usize,
 }
@@ -489,7 +488,6 @@ impl Mcp {
                     .find(|(_, server)| server.name == name)
                 {
                     Some((index, server)) => ServerStatus {
-                        connected: true,
                         enabled: server.enabled,
                         tools: self
                             .tools
@@ -499,7 +497,6 @@ impl Mcp {
                         name,
                     },
                     None => ServerStatus {
-                        connected: false,
                         enabled: false,
                         tools: 0,
                         name,
@@ -706,11 +703,11 @@ mod tests {
     #[test]
     fn nothing_starts_until_a_server_is_enabled() {
         let mut mcp = Mcp::with_config(fixture_config());
-        assert!(!mcp.status()[0].connected);
+        assert!(!mcp.status()[0].enabled);
         assert_eq!(mcp.server_count(), 0);
         assert!(mcp.enable(&[]).unwrap().is_empty());
         assert_eq!(mcp.server_count(), 1);
-        assert!(mcp.status()[0].connected);
+        assert!(mcp.status()[0].enabled);
     }
 
     #[test]
