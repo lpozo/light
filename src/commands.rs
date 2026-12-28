@@ -7,6 +7,7 @@ pub enum Command {
     Compact,
     Help,
     Model(String),
+    Memory(String),
     Provider,
     Unknown(String),
 }
@@ -19,6 +20,7 @@ const CATALOG: &[(&str, &str)] = &[
     ("/resume", "lista las conversaciones guardadas o retoma una"),
     ("/compact", "resume la conversación para liberar contexto"),
     ("/model", "lista los modelos o cambia de modelo"),
+    ("/memory", "lista, añade o borra recuerdos sobre ti"),
     ("/provider", "añade un proveedor"),
     ("/clear", "borra la pantalla y el contexto del modelo"),
     ("/skills", "lista los skills y si el modelo los usa"),
@@ -48,6 +50,12 @@ pub fn parse(input: &str) -> Option<Command> {
         .filter(|args| args.is_empty() || args.starts_with(' '))
     {
         return Some(Command::Model(args.trim().to_string()));
+    }
+    if let Some(args) = input
+        .strip_prefix("/memory")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(Command::Memory(args.trim().to_string()));
     }
     if let Some(args) = input
         .strip_prefix("/resume")
@@ -91,6 +99,19 @@ mod tests {
         assert_eq!(
             parse("/modelx"),
             Some(Command::Unknown("/modelx".to_string()))
+        );
+    }
+
+    #[test]
+    fn parses_memory_with_its_arguments() {
+        assert_eq!(parse("/memory"), Some(Command::Memory(String::new())));
+        assert_eq!(
+            parse("/memory add Me llamo Pepe"),
+            Some(Command::Memory("add Me llamo Pepe".to_string()))
+        );
+        assert_eq!(
+            parse("/memoria"),
+            Some(Command::Unknown("/memoria".to_string()))
         );
     }
 

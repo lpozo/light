@@ -51,6 +51,7 @@ const HELP: &str = "Atajos:
 Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
   /resume [número]  lista las conversaciones guardadas o retoma una
+  /memory [list|add <texto>|del <número>]  recuerdos sobre ti, en cada turno
   /compact          resume la conversación para liberar contexto
   /model [proveedor] [modelo]  lista los modelos o cambia de modelo
   /provider         añade un proveedor (se guarda en providers.json)
@@ -82,6 +83,7 @@ enum Request {
     Clear,
     New,
     Resume(String),
+    Memory(String),
     Compact,
     Model(String),
     SetSkills(Scope),
@@ -325,6 +327,14 @@ fn spawn_worker(
                     }
                     if events
                         .send(UiMsg::Model(agent.model().to_string()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Request::Memory(args) => {
+                    if events
+                        .send(UiMsg::Info(agent.memory_command(&args)))
                         .is_err()
                     {
                         break;
@@ -937,6 +947,9 @@ impl App {
             }
             Some(Command::Model(args)) => {
                 let _ = self.requests.send(Request::Model(args));
+            }
+            Some(Command::Memory(args)) => {
+                let _ = self.requests.send(Request::Memory(args));
             }
             Some(Command::Unknown(other)) => self.push(
                 Kind::Error,
@@ -2038,7 +2051,7 @@ mod tests {
         press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.suggestions().is_empty());
         assert!(!app.cancel.load(Ordering::SeqCst));
-        type_text(&mut app, "m");
+        type_text(&mut app, "mo");
         assert_eq!(app.suggestions().len(), 1);
     }
 

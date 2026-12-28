@@ -93,6 +93,7 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - La última elección se guarda en `~/.config/light/state.json` y se usa al arrancar.
 - `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. El directorio de la sesión anterior se borra.
 - `/resume [número|id]`: sin argumento, lista las conversaciones guardadas (la más reciente primero). Con un número o un id, retoma esa conversación: la transcripción vuelve a la pantalla y el modelo recibe el mismo contexto que tenía. Ver [Conversaciones](#conversaciones).
+- `/memory [list|add <texto>|del <número>]`: lista, añade o borra recuerdos sobre ti. Se envían al modelo en cada turno. Ver [Memoria](#memoria).
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
 - `/skills`: lista los skills y muestra si el modelo los usa.
@@ -184,6 +185,22 @@ Cada conversación se guarda en `~/.local/share/light/conversations/<id>.jsonl`,
 - `/resume` reconstruye el contexto reproduciendo el archivo, así que el modelo recuerda lo que se habló, también tras cerrar light. El tiempo y el gasto acumulados se restauran.
 - Los cambios se escriben al terminar cada turno, al compactar y al hacer `/clear`. Si light se cierra a mitad de un turno, ese turno se pierde.
 - Con `--plain`, `/resume` imprime la transcripción en lugar de dibujarla.
+
+### Memoria
+
+Los recuerdos son datos que quieres que el modelo tenga siempre presentes: quién eres, en qué trabajas, cómo prefieres las respuestas. Se guardan en `~/.config/light/memory.md`, un recuerdo por línea:
+
+```
+- Me llamo Pepe y trabajo en light
+- Prefiero respuestas cortas
+```
+
+- `/memory` (o `/memory list`) los numera.
+- `/memory add <texto>` añade uno. Debe ocupar una sola línea.
+- `/memory del <número>` borra el que indiques por su número. Light reescribe el archivo al añadir o borrar, así que se pierde el formato que hubieras puesto a mano.
+- Los recuerdos van en el prompt de sistema de cada turno. Si editas el archivo a mano, el cambio se aplica en el turno siguiente.
+
+Los recuerdos no se extraen automáticamente de las conversaciones: solo se guarda lo que añades tú.
 
 ## Desarrollo
 
