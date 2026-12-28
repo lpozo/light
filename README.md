@@ -96,12 +96,14 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - `/memory [list|add <texto>|del <número>]`: lista, añade o borra recuerdos sobre ti. Se envían al modelo en cada turno. Ver [Memoria](#memoria).
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
-- `/skills`: lista los skills y muestra si el modelo los usa.
-- `/skills on [global|local|all]`: activa los skills para el modelo durante la sesión. Sin ámbito activa todos.
-- `/skills off`: desactiva los skills para el modelo.
+- `/skills`: lista los skills; `*` marca los que el modelo puede usar.
+- `/skills on [global|local|all|nombre...]`: activa skills para el modelo durante la sesión. Sin argumento activa todos; con nombres activa solo esos; con un ámbito activa los de ese grupo.
+- `/skills off [global|local|all|nombre...]`: desactiva skills. Sin argumento los desactiva todos.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
-- `/mcp [on|off|list]`: activa o desactiva los servidores MCP para el modelo durante la sesión, o lista su estado. Sin argumento lista.
-- `/mcp add <nombre> <comando> [args...]`: guarda un servidor en `mcp.json` (no admite comillas ni variables de entorno). Si MCP está activado se conecta al momento; si no, se conecta al activarlo.
+- `/mcp`: lista los servidores MCP y su estado: `pendiente` (configurado, sin lanzar), `activo` o `apagado`.
+- `/mcp on [nombre...]`: lanza y activa servidores para el modelo durante la sesión. Sin nombres activa todos.
+- `/mcp off [nombre...]`: deja de ofrecer sus herramientas al modelo. Sin nombres apaga todos. El proceso sigue vivo hasta cerrar `light`.
+- `/mcp add <nombre> <comando> [args...]`: guarda un servidor en `mcp.json` como pendiente (no admite comillas ni variables de entorno). Actívalo después con `/mcp on <nombre>`.
 - `/provider`: abre el formulario para añadir o sustituir un proveedor.
 - `/help`: muestra los atajos y los comandos.
 - `/exit` (o `/quit`): sale del programa.
@@ -130,7 +132,7 @@ Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mism
 }
 ```
 
-Al arrancar no se lanza ningún servidor: MCP empieza desactivado, igual que los skills. Con `/mcp on` `light` lanza cada servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
+Al arrancar no se lanza ningún servidor: todos empiezan pendientes, igual que los skills empiezan desactivados. Con `/mcp on <nombre>` `light` lanza ese servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off <nombre>` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
 
 - Si un servidor no arranca o no responde, se muestra un aviso y el resto sigue funcionando.
 - Solo se usan los resultados de texto. Las imágenes y recursos no se pasan al modelo.
@@ -146,8 +148,8 @@ Un skill es un directorio con un `SKILL.md` que tiene frontmatter `name` y `desc
 Si un skill local y otro global tienen el mismo nombre, gana el local.
 
 - Por defecto los skills están **desactivados**: el prompt no incluye su lista, así que el modelo no gasta contexto en ellos.
-- Actívalos con `/skills on` (todos), `/skills on local` o `/skills on global`, o con `--skills`, `--skills=local` o `--skills=global` al arrancar. El prompt de sistema incluye entonces la lista del ámbito elegido (nombre, descripción recortada y ruta), y cuando una tarea encaja el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue. `/skills off` lo desactiva de nuevo.
-- `/skills` muestra el ámbito activo y, al lado de cada skill, si es `[global]` o `[local]`.
+- Actívalos con `/skills on <nombre>`, con `/skills on` (todos), `/skills on local` o `/skills on global`, o con `--skills`, `--skills=local` o `--skills=global` al arrancar. El prompt de sistema incluye entonces la lista del ámbito elegido (nombre, descripción recortada y ruta), y cuando una tarea encaja el modelo lee el `SKILL.md` con `bash` (`cat` o `sed -n`) y lo sigue. `/skills off` lo desactiva de nuevo.
+- `/skills` muestra cuántos skills están activos y marca con `*` los que el modelo puede usar. Cada grupo (`Locales`, `Globales`) se lista aparte.
 - Los skills con `disable-model-invocation: true` no se ofrecen al modelo nunca; solo se usan con `/skill`.
 - `/skill <nombre> [tarea]` carga un skill concreto en el mensaje, sin activar la lista para el resto de la sesión.
 

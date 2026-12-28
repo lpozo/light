@@ -11,11 +11,11 @@ impl App {
         }
         self.set_composer("");
         self.history_pos = None;
-        match dispatch::route(&text, &self.info.skills, self.skills_scope) {
+        match dispatch::route(&text, &self.info.skills, &self.skills_enabled) {
             Input::Notice(reply) => self.show(reply),
-            Input::Act(Action::Skills(scope)) => {
-                self.skills_scope = scope;
-                self.send(Action::Skills(scope));
+            Input::Act(Action::Skills(names)) => {
+                self.skills_enabled = names.clone();
+                self.send(Action::Skills(names));
             }
             Input::Act(Action::Turn { text, message }) => {
                 self.history.push(text.clone());

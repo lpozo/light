@@ -79,6 +79,7 @@ pub fn save_server(path: &Path, name: &str, config: &ServerConfig) -> Result<(),
 
 struct Server {
     name: String,
+    enabled: bool,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -108,6 +109,7 @@ impl Server {
 
         let mut server = Self {
             name: name.to_string(),
+            enabled: true,
             child,
             stdin,
             lines,
@@ -234,6 +236,13 @@ pub struct Mcp {
     tools: Vec<McpTool>,
 }
 
+pub struct ServerStatus {
+    pub name: String,
+    pub connected: bool,
+    pub enabled: bool,
+    pub tools: usize,
+}
+
 impl Mcp {
     pub fn with_config(config: BTreeMap<String, ServerConfig>) -> Self {
         Self {
@@ -250,27 +259,96 @@ impl Mcp {
         self.pending.contains_key(name) || self.has_server(name)
     }
 
-    pub fn pending_names(&self) -> Vec<&str> {
-        self.pending.keys().map(String::as_str).collect()
-    }
-
-    pub fn connect_pending(&mut self) -> Vec<String> {
-        let pending = std::mem::take(&mut self.pending);
+    pub fn enable(&mut self, names: &[String]) -> Result<Vec<String>, String> {
         let mut warnings = Vec::new();
-        for (name, config) in pending {
-            if let Err(err) = self.connect(&name, &config) {
-                warnings.push(format!("{name}: {err}"));
+        for name in self.targets(names)? {
+            if let Some(server) = self.servers.iter_mut().find(|server| server.name == name) {
+                server.enabled = true;
+                continue;
+            }
+            let Some(config) = self.pending.get(&name).cloned() else {
+                continue;
+            };
+            match self.connect(&name, &config) {
+                Ok(()) => {
+                    self.pending.remove(&name);
+                }
+                Err(err) => warnings.push(format!("{name}: {err}")),
             }
         }
-        warnings
+        Ok(warnings)
     }
 
-    fn connect(&mut self, name: &str, config: &ServerConfig) -> Result<usize, Box<dyn Error>> {
+    pub fn disable(&mut self, names: &[String]) -> Result<(), String> {
+        let targets = self.targets(names)?;
+        for server in self.servers.iter_mut() {
+            if targets.contains(&server.name) {
+                server.enabled = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn status(&self) -> Vec<ServerStatus> {
+        self.known_names()
+            .into_iter()
+            .map(|name| {
+                match self
+                    .servers
+                    .iter()
+                    .enumerate()
+                    .find(|(_, server)| server.name == name)
+                {
+                    Some((index, server)) => ServerStatus {
+                        connected: true,
+                        enabled: server.enabled,
+                        tools: self
+                            .tools
+                            .iter()
+                            .filter(|tool| tool.server == index)
+                            .count(),
+                        name,
+                    },
+                    None => ServerStatus {
+                        connected: false,
+                        enabled: false,
+                        tools: 0,
+                        name,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    fn targets(&self, names: &[String]) -> Result<Vec<String>, String> {
+        let known = self.known_names();
+        if names.is_empty() {
+            return Ok(known);
+        }
+        for name in names {
+            if !known.contains(name) {
+                return Err(format!("No hay ningún servidor MCP «{name}»."));
+            }
+        }
+        Ok(names.to_vec())
+    }
+
+    fn known_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .pending
+            .keys()
+            .cloned()
+            .chain(self.servers.iter().map(|server| server.name.clone()))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn connect(&mut self, name: &str, config: &ServerConfig) -> Result<(), Box<dyn Error>> {
         let mut server = Server::start(name, config)?;
         let tools = server.list_tools()?;
         let index = self.servers.len();
         self.servers.push(server);
-        let before = self.tools.len();
         for tool in tools {
             let Some(tool_name) = tool["name"].as_str() else {
                 continue;
@@ -283,7 +361,7 @@ impl Mcp {
                 schema: tool["inputSchema"].clone(),
             });
         }
-        Ok(self.tools.len() - before)
+        Ok(())
     }
 
     fn has_server(&self, name: &str) -> bool {
@@ -291,31 +369,26 @@ impl Mcp {
     }
 
     pub fn server_count(&self) -> usize {
-        self.servers.len()
+        self.servers.iter().filter(|server| server.enabled).count()
     }
 
     pub fn tool_count(&self) -> usize {
-        self.tools.len()
+        self.enabled_tools().count()
     }
 
-    pub fn servers(&self) -> Vec<(&str, usize)> {
-        self.servers
+    fn enabled_tools(&self) -> impl Iterator<Item = &McpTool> {
+        self.tools
             .iter()
-            .enumerate()
-            .map(|(index, server)| {
-                let tools = self
-                    .tools
-                    .iter()
-                    .filter(|tool| tool.server == index)
-                    .count();
-                (server.name.as_str(), tools)
-            })
-            .collect()
+            .filter(|tool| self.servers[tool.server].enabled)
+    }
+
+    fn enabled_tool(&self, exposed_name: &str) -> Option<&McpTool> {
+        self.enabled_tools()
+            .find(|tool| tool.exposed_name == exposed_name)
     }
 
     pub fn definitions(&self) -> Vec<Value> {
-        self.tools
-            .iter()
+        self.enabled_tools()
             .map(|tool| {
                 let parameters = if tool.schema.is_null() {
                     json!({ "type": "object", "properties": {} })
@@ -335,17 +408,11 @@ impl Mcp {
     }
 
     pub fn has(&self, exposed_name: &str) -> bool {
-        self.tools
-            .iter()
-            .any(|tool| tool.exposed_name == exposed_name)
+        self.enabled_tool(exposed_name).is_some()
     }
 
     pub fn call(&mut self, exposed_name: &str, arguments: Value) -> String {
-        let Some(tool) = self
-            .tools
-            .iter()
-            .find(|tool| tool.exposed_name == exposed_name)
-        else {
+        let Some(tool) = self.enabled_tool(exposed_name) else {
             return format!("Error: herramienta MCP desconocida {exposed_name}");
         };
         let (server, name) = (tool.server, tool.name.clone());
@@ -391,19 +458,19 @@ mod tests {
     }
 
     #[test]
-    fn nothing_starts_until_the_pending_servers_are_connected() {
+    fn nothing_starts_until_a_server_is_enabled() {
         let mut mcp = Mcp::with_config(fixture_config());
-        assert_eq!(mcp.pending_names(), ["fake"]);
+        assert!(!mcp.status()[0].connected);
         assert_eq!(mcp.server_count(), 0);
-        assert!(mcp.connect_pending().is_empty());
-        assert!(mcp.pending_names().is_empty());
+        assert!(mcp.enable(&[]).unwrap().is_empty());
         assert_eq!(mcp.server_count(), 1);
+        assert!(mcp.status()[0].connected);
     }
 
     #[test]
     fn connects_and_lists_tools_from_a_stdio_server() {
         let mut mcp = Mcp::with_config(fixture_config());
-        let warnings = mcp.connect_pending();
+        let warnings = mcp.enable(&[]).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(mcp.server_count(), 1);
         assert!(mcp.has("mcp__fake__echo"));
@@ -411,9 +478,25 @@ mod tests {
     }
 
     #[test]
+    fn enables_and_disables_servers_one_by_one() {
+        let mut config = fixture_config();
+        config.insert("other".to_string(), config["fake"].clone());
+        let mut mcp = Mcp::with_config(config);
+        mcp.enable(&["fake".to_string()]).unwrap();
+        assert!(mcp.has("mcp__fake__echo"));
+        assert!(!mcp.has("mcp__other__echo"));
+        mcp.enable(&["other".to_string()]).unwrap();
+        assert_eq!(mcp.server_count(), 2);
+        mcp.disable(&["fake".to_string()]).unwrap();
+        assert!(!mcp.has("mcp__fake__echo"));
+        assert!(mcp.has("mcp__other__echo"));
+        assert!(mcp.enable(&["nope".to_string()]).is_err());
+    }
+
+    #[test]
     fn calls_a_tool_and_returns_its_text() {
         let mut mcp = Mcp::with_config(fixture_config());
-        mcp.connect_pending();
+        mcp.enable(&[]).unwrap();
         let out = mcp.call("mcp__fake__echo", json!({ "text": "hola" }));
         assert_eq!(out, "echo: hola");
     }
@@ -430,7 +513,7 @@ mod tests {
             },
         );
         let mut mcp = Mcp::with_config(config);
-        let warnings = mcp.connect_pending();
+        let warnings = mcp.enable(&[]).unwrap();
         assert_eq!(mcp.server_count(), 0);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].starts_with("missing:"));

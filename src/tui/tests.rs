@@ -19,7 +19,7 @@ fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
         mcp_servers: 0,
         mcp_tools: 0,
         skills: Vec::new(),
-        skills_scope: Scope::Off,
+        skills_enabled: BTreeSet::new(),
         has_providers,
         providers_path: "/no/existe/providers.json".to_string(),
         inline: false,

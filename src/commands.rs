@@ -35,12 +35,12 @@ const CATALOG: &[(&str, &str)] = &[
     ("/provider", "añade un proveedor"),
     (
         "/mcp",
-        "activa o desactiva MCP, lista servidores o añade uno (/mcp [on|off|add <nombre> <comando> [args]])",
+        "lista los servidores MCP, los activa o desactiva (/mcp [on|off [nombre...]]) o añade uno (/mcp add ...)",
     ),
     ("/clear", "borra la pantalla y el contexto del modelo"),
     (
         "/skills",
-        "lista los skills y si el modelo los usa (/skills on|off)",
+        "lista los skills y los activa o desactiva para el modelo (/skills [on|off] [global|local|all|nombre...])",
     ),
     (
         "/skill",

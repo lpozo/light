@@ -1,4 +1,5 @@
 use crate::paths;
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io;
@@ -14,8 +15,9 @@ pub enum Origin {
     Local,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
+    #[default]
     Off,
     Global,
     Local,
@@ -30,19 +32,6 @@ impl Scope {
             "all" => Some(Scope::All),
             _ => None,
         }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Scope::Off => "desactivados",
-            Scope::Global => "globales",
-            Scope::Local => "locales",
-            Scope::All => "globales y locales",
-        }
-    }
-
-    pub fn enabled(self) -> bool {
-        self != Scope::Off
     }
 
     fn includes(self, origin: Origin) -> bool {
@@ -66,7 +55,7 @@ pub struct Skill {
 
 pub enum Expanded {
     List(String),
-    Enable(Scope),
+    Enable(BTreeSet<String>),
     Turn(String),
     Error(String),
 }
@@ -148,10 +137,18 @@ impl Skill {
     }
 }
 
-pub fn index(skills: &[Skill], scope: Scope) -> String {
+pub fn names_in(skills: &[Skill], scope: Scope) -> BTreeSet<String> {
+    skills
+        .iter()
+        .filter(|skill| skill.model_invocable && scope.includes(skill.origin))
+        .map(|skill| skill.name.clone())
+        .collect()
+}
+
+pub fn index(skills: &[Skill], enabled: &BTreeSet<String>) -> String {
     let listed: Vec<&Skill> = skills
         .iter()
-        .filter(|s| s.model_invocable && scope.includes(s.origin))
+        .filter(|skill| skill.model_invocable && enabled.contains(&skill.name))
         .collect();
     if listed.is_empty() {
         return String::new();
@@ -172,22 +169,22 @@ Files a skill refers to are relative to the skill's directory.\n",
     section
 }
 
-pub fn expand(input: &str, skills: &[Skill], scope: Scope) -> Option<Expanded> {
+pub fn expand(input: &str, skills: &[Skill], enabled: &BTreeSet<String>) -> Option<Expanded> {
     let input = input.trim();
     if input == "/skills" {
-        return Some(Expanded::List(list(skills, scope)));
+        return Some(Expanded::List(list(skills, enabled)));
     }
-    if input == "/skills off" {
-        return Some(Expanded::Enable(Scope::Off));
+    if let Some(args) = input
+        .strip_prefix("/skills on")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(change(skills, enabled, args, true));
     }
-    if let Some(rest) = input.strip_prefix("/skills on") {
-        return Some(match rest.trim() {
-            "" => Expanded::Enable(Scope::All),
-            name => match Scope::parse(name) {
-                Some(scope) => Expanded::Enable(scope),
-                None => Expanded::Error(format!("Uso: /skills on [global|local|all], no «{name}»")),
-            },
-        });
+    if let Some(args) = input
+        .strip_prefix("/skills off")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(change(skills, enabled, args, false));
     }
     if input == "/skill" {
         return Some(Expanded::Error("Uso: /skill <nombre> [tarea]".to_string()));
@@ -218,14 +215,48 @@ pub fn expand(input: &str, skills: &[Skill], scope: Scope) -> Option<Expanded> {
     })
 }
 
-fn list(skills: &[Skill], scope: Scope) -> String {
+fn change(skills: &[Skill], enabled: &BTreeSet<String>, args: &str, on: bool) -> Expanded {
+    let words: Vec<&str> = args.split_whitespace().collect();
+    if words.is_empty() {
+        return Expanded::Enable(if on {
+            names_in(skills, Scope::All)
+        } else {
+            BTreeSet::new()
+        });
+    }
+    let mut names = enabled.clone();
+    for word in words {
+        let chosen = match Scope::parse(word) {
+            Some(scope) => names_in(skills, scope),
+            None => match skills.iter().find(|skill| skill.name == word) {
+                Some(skill) if skill.model_invocable => BTreeSet::from([word.to_string()]),
+                Some(_) => return Expanded::Error(format!("«{word}» solo se usa con /skill.")),
+                None => {
+                    return Expanded::Error(format!(
+                        "No existe el skill «{word}». Usa /skills para ver los disponibles."
+                    ));
+                }
+            },
+        };
+        if on {
+            names.extend(chosen);
+        } else {
+            for name in &chosen {
+                names.remove(name);
+            }
+        }
+    }
+    Expanded::Enable(names)
+}
+
+fn list(skills: &[Skill], enabled: &BTreeSet<String>) -> String {
     if skills.is_empty() {
         return "No hay skills. Crea <nombre>/SKILL.md en ./.agents/skills, ~/.agents/skills o en LIGHT_SKILLS_DIRS."
             .to_string();
     }
     let mut out = format!(
-        "Skills para el modelo: {}.\nCambia con /skills on [global|local|all] o /skills off.",
-        scope.label()
+        "Skills activos para el modelo: {}.\nCambia con /skills on|off [global|local|all|nombre...].",
+        enabled.len()
     );
     for (origin, title) in [(Origin::Local, "Locales"), (Origin::Global, "Globales")] {
         let group: Vec<&Skill> = skills.iter().filter(|s| s.origin == origin).collect();
@@ -249,8 +280,13 @@ fn list(skills: &[Skill], scope: Scope) -> String {
             .unwrap_or(0);
         out.push_str(&format!("\n\n{title}"));
         for (skill, label) in group.iter().zip(&labels) {
+            let mark = if skill.model_invocable && enabled.contains(&skill.name) {
+                "*"
+            } else {
+                " "
+            };
             out.push_str(&format!(
-                "\n  {label:<width$}  {}",
+                "\n{mark} {label:<width$}  {}",
                 truncate(&skill.description, LIST_DESCRIPTION_CHARS)
             ));
         }
@@ -349,6 +385,10 @@ mod tests {
         list.iter().map(|arg| arg.to_string()).collect()
     }
 
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
     #[test]
     fn parses_name_description_and_flags_ignoring_nested_keys() {
         let text = "---\nname: demo\ndescription: \"Haz cosas\"\nlicense: MIT\nmetadata:\n  source: x\ndisable-model-invocation: true\n---\n# Cuerpo\n";
@@ -398,25 +438,30 @@ mod tests {
         let mut long = sample("largo", true);
         long.description = "x".repeat(400);
         let skills = vec![sample("visible", true), sample("manual", false), long];
-        let section = index(&skills, Scope::All);
+        let section = index(&skills, &names_in(&skills, Scope::All));
         assert!(section.contains("- visible: desc de visible"));
         assert!(!section.contains("manual"));
         assert!(section.contains('…'));
-        assert!(index(&[sample("manual", false)], Scope::All).is_empty());
+        assert!(index(&[sample("manual", false)], &set(&["manual"])).is_empty());
     }
 
     #[test]
-    fn index_respects_the_scope() {
+    fn index_lists_only_the_enabled_skills() {
+        let skills = vec![sample("demo", true), sample("otro", true)];
+        assert!(index(&skills, &BTreeSet::new()).is_empty());
+        let only = index(&skills, &set(&["demo"]));
+        assert!(only.contains("- demo:") && !only.contains("- otro:"));
+    }
+
+    #[test]
+    fn names_in_follows_the_scope_and_skips_manual_skills() {
         let mut local = sample("local", true);
         local.origin = Origin::Local;
-        let skills = vec![sample("global", true), local];
-        assert!(index(&skills, Scope::Off).is_empty());
-        let only_local = index(&skills, Scope::Local);
-        assert!(only_local.contains("- local:") && !only_local.contains("- global:"));
-        let only_global = index(&skills, Scope::Global);
-        assert!(only_global.contains("- global:") && !only_global.contains("- local:"));
-        let both = index(&skills, Scope::All);
-        assert!(both.contains("- global:") && both.contains("- local:"));
+        let skills = vec![sample("global", true), local, sample("manual", false)];
+        assert_eq!(names_in(&skills, Scope::Off), set(&[]));
+        assert_eq!(names_in(&skills, Scope::Local), set(&["local"]));
+        assert_eq!(names_in(&skills, Scope::Global), set(&["global"]));
+        assert_eq!(names_in(&skills, Scope::All), set(&["global", "local"]));
     }
 
     #[test]
@@ -424,15 +469,15 @@ mod tests {
         let mut local = sample("propio", true);
         local.origin = Origin::Local;
         let skills = vec![sample("visible", true), sample("manual", false), local];
-        match expand("/skills", &skills, Scope::Off) {
+        match expand("/skills", &skills, &set(&["visible"])) {
             Some(Expanded::List(text)) => {
-                assert!(text.contains("desactivados"));
-                assert!(text.contains("Locales\n  propio"));
-                assert!(text.contains("Globales\n"));
+                assert!(text.contains("activos para el modelo: 1"));
                 assert!(
                     text.lines()
-                        .any(|l| l.starts_with("  visible") && l.ends_with("desc de visible"))
+                        .any(|l| l.starts_with("* visible") && l.ends_with("desc de visible"))
                 );
+                assert!(text.contains("Locales\n  propio"));
+                assert!(text.contains("Globales\n"));
                 assert!(text.contains("manual (solo /skill)  desc de manual"));
             }
             _ => panic!("expected a list"),
@@ -440,28 +485,34 @@ mod tests {
     }
 
     #[test]
-    fn skills_on_and_off_take_an_optional_scope() {
-        let skills = vec![sample("demo", true)];
+    fn skills_on_and_off_take_scopes_or_names() {
+        let mut local = sample("local", true);
+        local.origin = Origin::Local;
+        let skills = vec![sample("demo", true), local, sample("manual", false)];
+        let names = |input, enabled: &BTreeSet<String>| match expand(input, &skills, enabled) {
+            Some(Expanded::Enable(names)) => names,
+            _ => panic!("expected an enable for {input}"),
+        };
+        assert_eq!(names("/skills on", &set(&[])), set(&["demo", "local"]));
+        assert_eq!(
+            names("/skills on demo", &set(&["local"])),
+            set(&["demo", "local"])
+        );
+        assert_eq!(names("/skills on global", &set(&[])), set(&["demo"]));
+        assert_eq!(
+            names("/skills off local", &set(&["demo", "local"])),
+            set(&["demo"])
+        );
+        assert_eq!(names("/skills off", &set(&["demo", "local"])), set(&[]));
         assert!(matches!(
-            expand("/skills on", &skills, Scope::Off),
-            Some(Expanded::Enable(Scope::All))
-        ));
-        assert!(matches!(
-            expand("/skills on local", &skills, Scope::Off),
-            Some(Expanded::Enable(Scope::Local))
-        ));
-        assert!(matches!(
-            expand("/skills on global", &skills, Scope::All),
-            Some(Expanded::Enable(Scope::Global))
-        ));
-        assert!(matches!(
-            expand("/skills off", &skills, Scope::All),
-            Some(Expanded::Enable(Scope::Off))
-        ));
-        assert!(matches!(
-            expand("/skills on nope", &skills, Scope::Off),
+            expand("/skills on nope", &skills, &set(&[])),
             Some(Expanded::Error(_))
         ));
+        assert!(matches!(
+            expand("/skills on manual", &skills, &set(&[])),
+            Some(Expanded::Error(_))
+        ));
+        assert!(expand("/skillsx", &skills, &set(&[])).is_none());
     }
 
     #[test]
@@ -484,7 +535,7 @@ mod tests {
             "---\nname: demo\ndescription: d\n---\nPASO 1\n",
         );
         let skills = discover(&[(Origin::Global, dir.clone())]);
-        match expand("/skill demo revisa main.rs", &skills, Scope::Off) {
+        match expand("/skill demo revisa main.rs", &skills, &set(&[])) {
             Some(Expanded::Turn(message)) => {
                 assert!(message.contains("PASO 1"));
                 assert!(!message.contains("name: demo"));
@@ -499,10 +550,10 @@ mod tests {
     fn unknown_skill_is_an_error_and_plain_text_is_ignored() {
         let skills = vec![sample("demo", true)];
         assert!(matches!(
-            expand("/skill nope", &skills, Scope::Off),
+            expand("/skill nope", &skills, &set(&[])),
             Some(Expanded::Error(_))
         ));
-        assert!(expand("hola", &skills, Scope::Off).is_none());
-        assert!(expand("/skillsx", &skills, Scope::Off).is_none());
+        assert!(expand("hola", &skills, &set(&[])).is_none());
+        assert!(expand("/skillsx", &skills, &set(&[])).is_none());
     }
 }
