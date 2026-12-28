@@ -315,16 +315,17 @@ fn search_without_matches_says_so() {
 #[test]
 fn only_finished_entries_are_flushed_to_the_scrollback() {
     let (mut app, _requests, _events) = app();
+    let banner = app.entries.len();
     app.push(Kind::User, "hola");
     app.push(Kind::Assistant, "respuesta");
     app.push(Kind::Streaming, "parcial");
-    assert_eq!(app.flushable_end(), 2);
+    assert_eq!(app.flushable_end(), banner + 2);
     app.finish_streaming();
-    assert_eq!(app.flushable_end(), 3);
+    assert_eq!(app.flushable_end(), banner + 3);
     app.push(Kind::Tool { output: None }, "$ ls");
-    assert_eq!(app.flushable_end(), 3);
+    assert_eq!(app.flushable_end(), banner + 3);
     app.push(Kind::Info, "siguiente");
-    assert_eq!(app.flushable_end(), 5);
+    assert_eq!(app.flushable_end(), banner + 5);
 }
 
 #[test]
@@ -474,11 +475,13 @@ fn dragging_over_a_message_copies_it_without_the_wrap_breaks() {
     terminal.draw(|frame| app.render(frame)).unwrap();
     let view = app.view.get();
     let bottom = view.y + view.height as u16 - 1;
-    app.on_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        view.x,
-        view.y,
-    ));
+    let error_row = app
+        .plain_lines()
+        .iter()
+        .position(|line| line.starts_with("Error:"))
+        .unwrap();
+    let top = view.y + (error_row - view.top) as u16;
+    app.on_event(mouse(MouseEventKind::Down(MouseButton::Left), view.x, top));
     app.on_event(mouse(
         MouseEventKind::Drag(MouseButton::Left),
         view.x + 60,
@@ -523,5 +526,22 @@ fn a_plain_click_selects_nothing_and_copies_nothing() {
     ));
     app.on_event(mouse(MouseEventKind::Up(MouseButton::Left), view.x, view.y));
     assert!(app.selection.is_none());
-    assert_eq!(app.entries.len(), 1);
+    assert_eq!(app.entries.len(), 2);
+}
+
+#[test]
+fn the_startup_banner_shows_the_mark_and_the_version_before_any_message() {
+    let (app, _requests, _events) = app_with(true);
+    let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains(banner::MARK[0]), "{screen}");
+    assert!(screen.contains("light v"), "{screen}");
+    assert!(screen.contains("/help para ver los comandos"), "{screen}");
 }

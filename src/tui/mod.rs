@@ -42,6 +42,7 @@ mod selection;
 mod text;
 mod transcript;
 
+use crate::banner;
 use composer::*;
 use form::*;
 use picker::*;
@@ -91,6 +92,7 @@ pub(super) struct Info {
 }
 
 pub(super) enum Kind {
+    Banner,
     User,
     Assistant,
     Streaming,
@@ -260,6 +262,11 @@ impl App {
             events,
             should_quit: false,
         };
+        let dir = std::env::current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        let info = banner::info(&app.info.model, app.info.has_providers, &dir);
+        app.push(Kind::Banner, info.join("\n"));
         if !app.info.has_providers {
             app.push(
                 Kind::Info,
