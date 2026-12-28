@@ -32,6 +32,7 @@ src/
   ctx.rs       subcomando `ctx` que el modelo invoca desde bash
   mcp.rs       cliente MCP por stdio (JSON-RPC por líneas) y configuración de servidores
   session.rs   directorio de sesión, state.json, ops.jsonl y bin/ctx
+  conversation.rs conversaciones guardadas (JSONL en ~/.local/share/light/conversations) y su transcripción
   tools.rs     definición y ejecución de la herramienta bash
 tests/
   ctx_cli.rs   tests de integración del subcomando ctx

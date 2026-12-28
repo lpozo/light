@@ -92,6 +92,7 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez.
 - La última elección se guarda en `~/.config/light/state.json` y se usa al arrancar.
 - `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. El directorio de la sesión anterior se borra.
+- `/resume [número|id]`: sin argumento, lista las conversaciones guardadas (la más reciente primero). Con un número o un id, retoma esa conversación: la transcripción vuelve a la pantalla y el modelo recibe el mismo contexto que tenía. Ver [Conversaciones](#conversaciones).
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
 - `/skills`: lista los skills y muestra si el modelo los usa.
@@ -172,7 +173,17 @@ El coste viene del campo `usage.cost` que devuelve OpenRouter; con Ollama el cos
 
 ### Sesiones
 
-Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`, así que no queda nada entre ejecuciones.
+Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`. La sesión es solo el estado de trabajo de la ejecución; lo que dura entre ejecuciones son las conversaciones.
+
+### Conversaciones
+
+Cada conversación se guarda en `~/.local/share/light/conversations/<id>.jsonl`, un evento por línea y solo se añade al final: los mensajes del usuario, las respuestas del asistente, las salidas de las herramientas, los cambios de `ctx` (drop y summarize), la compactación, `/clear` y el presupuesto (gasto y tiempo) al terminar cada turno. Como se guarda todo, un `ctx drop` no borra nada del archivo: solo cambia lo que ve el modelo.
+
+- El directorio tiene permisos `0700` y los archivos `0600`, porque contienen lo que has escrito y las salidas de los comandos (pueden incluir datos sensibles).
+- Una conversación nace con su primer mensaje; no se crea archivo para una sesión vacía.
+- `/resume` reconstruye el contexto reproduciendo el archivo, así que el modelo recuerda lo que se habló, también tras cerrar light. El tiempo y el gasto acumulados se restauran.
+- Los cambios se escriben al terminar cada turno, al compactar y al hacer `/clear`. Si light se cierra a mitad de un turno, ese turno se pierde.
+- Con `--plain`, `/resume` imprime la transcripción en lugar de dibujarla.
 
 ## Desarrollo
 
@@ -187,7 +198,7 @@ Los tests de `mcp.rs` necesitan `python3` en el PATH.
 ## Limitaciones
 
 - No hay sandbox: los comandos se ejecutan con los permisos del usuario. Usa la confirmación.
-- El historial no persiste entre ejecuciones.
+- Las conversaciones guardadas no se pueden borrar desde light: hay que eliminar los archivos de `~/.local/share/light/conversations/` a mano.
 - El cálculo de tokens es una aproximación.
 - Cancelar (`Esc`) corta el stream, mata el comando de `bash` en marcha y evita los siguientes pasos. No puede interrumpir una llamada MCP ya enviada: esa termina y luego se detiene el turno. El mensaje y los pasos completados se conservan, y el modelo recibe una nota de que el turno se canceló.
 - Mientras el modelo piensa antes de su primer token, la cancelación se aplica en cuanto llega el siguiente fragmento.
