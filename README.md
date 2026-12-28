@@ -68,6 +68,7 @@ Atajos:
 | `PgUp` / `PgDn` | Desplazar la transcripción media pantalla |
 | `Ctrl+Home` / `Ctrl+End` | Ir al principio / volver al final (al volver al final se reanuda el seguimiento de la salida) |
 | Rueda del ratón | Desplazar la transcripción |
+| `Ctrl+F` | Buscar en la transcripción: escribes, `Enter` o `↑` va a la coincidencia anterior, `↓` a la siguiente, `Esc` cierra |
 | `Esc` | Cancelar el turno en curso (si no hay turno, no hace nada) |
 | `Ctrl+O` | Expandir o contraer las salidas de herramientas |
 | `Ctrl+L` | Limpiar la pantalla (no borra el contexto del modelo) |

@@ -93,6 +93,13 @@ struct Approval {
 
 const PICKER_PAGE: isize = 10;
 
+#[derive(Default)]
+struct Search {
+    query: String,
+    matches: Vec<usize>,
+    current: usize,
+}
+
 struct Picker {
     choices: Vec<Choice>,
     active: Choice,
@@ -174,6 +181,7 @@ pub struct App {
     expand: bool,
     approval: Option<Approval>,
     picker: Option<Picker>,
+    search: Option<Search>,
     provider_form: Option<ProviderForm>,
     budget: Budget,
     info: Info,
@@ -338,6 +346,7 @@ impl App {
             expand: false,
             approval: None,
             picker: None,
+            search: None,
             provider_form: None,
             budget: Budget {
                 limit_tokens: 200_000,
@@ -507,6 +516,112 @@ impl App {
         (self.view.get().height / 2).max(1)
     }
 
+    fn plain_lines(&self) -> Vec<String> {
+        let width = self.view.get().width;
+        if width == 0 {
+            return Vec::new();
+        }
+        self.transcript_lines(width)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn on_search_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.search = None,
+            KeyCode::Enter | KeyCode::Up => self.step_search(-1),
+            KeyCode::Down => self.step_search(1),
+            KeyCode::Backspace => {
+                if let Some(search) = self.search.as_mut() {
+                    search.query.pop();
+                }
+                self.update_search();
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(search) = self.search.as_mut() {
+                    search.query.push(c);
+                }
+                self.update_search();
+            }
+            _ => {}
+        }
+    }
+
+    fn update_search(&mut self) {
+        let Some(query) = self
+            .search
+            .as_ref()
+            .map(|search| search.query.to_lowercase())
+        else {
+            return;
+        };
+        let matches: Vec<usize> = if query.is_empty() {
+            Vec::new()
+        } else {
+            self.plain_lines()
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.to_lowercase().contains(&query))
+                .map(|(index, _)| index)
+                .collect()
+        };
+        if let Some(search) = self.search.as_mut() {
+            search.current = matches.len().saturating_sub(1);
+            search.matches = matches;
+        }
+        self.jump_to_match();
+    }
+
+    fn step_search(&mut self, delta: isize) {
+        if let Some(search) = self.search.as_mut()
+            && !search.matches.is_empty()
+        {
+            let last = search.matches.len() as isize - 1;
+            search.current = (search.current as isize + delta).clamp(0, last) as usize;
+        }
+        self.jump_to_match();
+    }
+
+    fn jump_to_match(&mut self) {
+        let Some(line) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.matches.get(search.current).copied())
+        else {
+            return;
+        };
+        let total = self.line_count();
+        let height = self.view.get().height;
+        if total <= height {
+            return;
+        }
+        let start = line.saturating_sub(height / 2).min(total - height);
+        self.scroll = total - height - start;
+    }
+
+    fn search_hint(&self) -> String {
+        let Some(search) = &self.search else {
+            return String::new();
+        };
+        let position = if search.query.is_empty() {
+            "escribe para buscar".to_string()
+        } else if search.matches.is_empty() {
+            "sin coincidencias".to_string()
+        } else {
+            format!("{}/{}", search.current + 1, search.matches.len())
+        };
+        format!(
+            " Buscar: {}▏ · {position} · Enter o ↑ anterior · ↓ siguiente · Esc cerrar",
+            search.query
+        )
+    }
+
     fn on_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
@@ -525,6 +640,10 @@ impl App {
             self.on_picker_key(key);
             return;
         }
+        if self.search.is_some() {
+            self.on_search_key(key);
+            return;
+        }
         match key.code {
             KeyCode::Enter
                 if key
@@ -537,6 +656,7 @@ impl App {
             KeyCode::Esc => self.cancel_turn(),
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
+            KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
             KeyCode::Char('l') if ctrl => {
                 self.entries.clear();
                 self.scroll = 0;
@@ -748,7 +868,9 @@ impl App {
         self.render_composer(frame, composer, &rows, cursor_row, cursor_col);
         self.render_status(frame, status);
         let up = self.scroll.min(self.view.get().max_scroll);
-        let hint_line = if up > 0 {
+        let hint_line = if self.search.is_some() {
+            Paragraph::new(self.search_hint()).style(Style::new().cyan().bold())
+        } else if up > 0 {
             Paragraph::new(format!(
                 " ↑ {up} líneas arriba · Ctrl+End vuelve al final · Ctrl+Home inicio"
             ))
@@ -1537,6 +1659,40 @@ mod tests {
         app.keep_position(before);
         assert_eq!(app.scroll, scrolled + (app.line_count() - before));
         assert!(app.scroll > scrolled);
+    }
+
+    #[test]
+    fn search_jumps_to_the_match_and_cycles_through_matches() {
+        let mut app = long_transcript();
+        press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+        type_text(&mut app, "línea 5");
+        let search = app.search.as_ref().unwrap();
+        assert_eq!(search.matches.len(), 1);
+        let line = search.matches[0];
+        let total = app.line_count();
+        let height = app.view.get().height;
+        let end = total - app.scroll;
+        assert!(end - height <= line && line < end);
+
+        for _ in 0..7 {
+            press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        type_text(&mut app, "1");
+        let matches = app.search.as_ref().unwrap().matches.len();
+        assert!(matches > 1);
+        assert_eq!(app.search.as_ref().unwrap().current, matches - 1);
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.search.as_ref().unwrap().current, matches - 2);
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.search.is_none());
+    }
+
+    #[test]
+    fn search_without_matches_says_so() {
+        let mut app = long_transcript();
+        press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+        type_text(&mut app, "zzz");
+        assert!(app.search_hint().contains("sin coincidencias"));
     }
 
     #[test]
