@@ -6,7 +6,10 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Serialize, Deserialize)]
 pub struct State {
@@ -24,7 +27,8 @@ impl Session {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = env::temp_dir().join(format!("light-{}-{nanos}", std::process::id()));
+        let sequence = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+        let dir = env::temp_dir().join(format!("light-{}-{nanos}-{sequence}", std::process::id()));
         let bin = dir.join("bin");
         fs::create_dir_all(&bin)?;
         fs::write(dir.join("ops.jsonl"), "")?;
