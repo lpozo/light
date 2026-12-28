@@ -91,7 +91,7 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
 - `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez.
 - La última elección se guarda en `~/.config/light/state.json` y se usa al arrancar.
-- `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. Las sesiones anteriores se conservan en disco.
+- `/new`: empieza una conversación nueva: sesión nueva, transcripción y contexto vacíos, y presupuesto a cero. El directorio de la sesión anterior se borra.
 - `/compact`: el modelo resume la conversación y el resumen sustituye al historial para liberar contexto. El resumen conserva los datos que has dado y las decisiones tomadas.
 - `/clear`: borra la pantalla y el contexto del modelo, sin cambiar de sesión ni reiniciar el presupuesto.
 - `/skills`: lista los skills y muestra si el modelo los usa.
@@ -172,7 +172,7 @@ El coste viene del campo `usage.cost` que devuelve OpenRouter; con Ollama el cos
 
 ### Sesiones
 
-Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. Los directorios no se borran automáticamente.
+Cada ejecución crea un directorio en el directorio temporal del sistema (`light-<pid>-<timestamp>`), con `state.json`, `ops.jsonl` y `bin/ctx`. La ruta aparece en el arranque de `--plain` y, en la TUI, al usar `/new`. El directorio se borra al salir y al empezar una conversación nueva con `/new`, así que no queda nada entre ejecuciones.
 
 ## Desarrollo
 
