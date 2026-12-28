@@ -37,7 +37,7 @@ impl Assembler {
         on_delta: &mut dyn FnMut(Delta<'_>),
     ) -> Result<(), Box<dyn Error>> {
         if let Some(error) = chunk.get("error") {
-            return Err(format!("error en el stream: {error}").into());
+            return Err(format!("stream error: {error}").into());
         }
         if let Some(cost) = chunk["usage"]["cost"].as_f64() {
             self.cost = cost;

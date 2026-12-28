@@ -88,9 +88,9 @@ pub fn scope_from_args(args: &[String]) -> Result<Scope, String> {
     }
     match arg.strip_prefix("--skills=") {
         Some(name) => Scope::parse(name).ok_or_else(|| {
-            format!("--skills: ámbito desconocido «{name}» (usa global, local o all)")
+            format!("--skills: unknown scope \"{name}\" (use global, local or all)")
         }),
-        None => Err(format!("argumento desconocido: {arg}")),
+        None => Err(format!("unknown argument: {arg}")),
     }
 }
 
@@ -187,7 +187,7 @@ pub fn expand(input: &str, skills: &[Skill], enabled: &BTreeSet<String>) -> Opti
         return Some(change(skills, enabled, args, false));
     }
     if input == "/skill" {
-        return Some(Expanded::Error("Uso: /skill <nombre> [tarea]".to_string()));
+        return Some(Expanded::Error("Usage: /skill <name> [task]".to_string()));
     }
     let rest = input.strip_prefix("/skill ")?.trim();
     let (name, task) = match rest.split_once(char::is_whitespace) {
@@ -196,22 +196,22 @@ pub fn expand(input: &str, skills: &[Skill], enabled: &BTreeSet<String>) -> Opti
     };
     let Some(skill) = skills.iter().find(|skill| skill.name == name) else {
         return Some(Expanded::Error(format!(
-            "No existe el skill «{name}». Usa /skills para ver los disponibles."
+            "No skill \"{name}\". Use /skills to see what is available."
         )));
     };
     Some(match skill.body() {
         Ok(body) => {
             let task = if task.is_empty() {
-                "Aplica el skill al contexto actual."
+                "Apply the skill to the current context."
             } else {
                 task
             };
             Expanded::Turn(format!(
-                "Usa el skill «{}» para esta tarea.\n\n# Instrucciones del skill\n{body}\n\n# Tarea\n{task}",
+                "Use the \"{}\" skill for this task.\n\n# Skill instructions\n{body}\n\n# Task\n{task}",
                 skill.name
             ))
         }
-        Err(err) => Expanded::Error(format!("No se pudo leer {}: {err}", skill.path.display())),
+        Err(err) => Expanded::Error(format!("Could not read {}: {err}", skill.path.display())),
     })
 }
 
@@ -230,10 +230,10 @@ fn change(skills: &[Skill], enabled: &BTreeSet<String>, args: &str, on: bool) ->
             Some(scope) => names_in(skills, scope),
             None => match skills.iter().find(|skill| skill.name == word) {
                 Some(skill) if skill.model_invocable => BTreeSet::from([word.to_string()]),
-                Some(_) => return Expanded::Error(format!("«{word}» solo se usa con /skill.")),
+                Some(_) => return Expanded::Error(format!("\"{word}\" is only used with /skill.")),
                 None => {
                     return Expanded::Error(format!(
-                        "No existe el skill «{word}». Usa /skills para ver los disponibles."
+                        "No skill \"{word}\". Use /skills to see what is available."
                     ));
                 }
             },
@@ -251,14 +251,14 @@ fn change(skills: &[Skill], enabled: &BTreeSet<String>, args: &str, on: bool) ->
 
 fn list(skills: &[Skill], enabled: &BTreeSet<String>) -> String {
     if skills.is_empty() {
-        return "No hay skills. Crea <nombre>/SKILL.md en ./.agents/skills, ~/.agents/skills o en LIGHT_SKILLS_DIRS."
+        return "No skills. Create <name>/SKILL.md in ./.agents/skills, ~/.agents/skills or LIGHT_SKILLS_DIRS."
             .to_string();
     }
     let mut out = format!(
-        "Skills activos para el modelo: {}.\nCambia con /skills on|off [global|local|all|nombre...].",
+        "Skills active for the model: {}.\nChange with /skills on|off [global|local|all|name...].",
         enabled.len()
     );
-    for (origin, title) in [(Origin::Local, "Locales"), (Origin::Global, "Globales")] {
+    for (origin, title) in [(Origin::Local, "Local"), (Origin::Global, "Global")] {
         let group: Vec<&Skill> = skills.iter().filter(|s| s.origin == origin).collect();
         if group.is_empty() {
             continue;
@@ -269,7 +269,7 @@ fn list(skills: &[Skill], enabled: &BTreeSet<String>) -> String {
                 if skill.model_invocable {
                     skill.name.clone()
                 } else {
-                    format!("{} (solo /skill)", skill.name)
+                    format!("{} (/skill only)", skill.name)
                 }
             })
             .collect();
@@ -374,7 +374,7 @@ mod tests {
     fn sample(name: &str, invocable: bool) -> Skill {
         Skill {
             name: name.to_string(),
-            description: format!("desc de {name}"),
+            description: format!("{name} desc"),
             path: PathBuf::from(format!("/skills/{name}/SKILL.md")),
             model_invocable: invocable,
             origin: Origin::Global,
@@ -391,19 +391,19 @@ mod tests {
 
     #[test]
     fn parses_name_description_and_flags_ignoring_nested_keys() {
-        let text = "---\nname: demo\ndescription: \"Haz cosas\"\nlicense: MIT\nmetadata:\n  source: x\ndisable-model-invocation: true\n---\n# Cuerpo\n";
+        let text = "---\nname: demo\ndescription: \"Do things\"\nlicense: MIT\nmetadata:\n  source: x\ndisable-model-invocation: true\n---\n# Body\n";
         let front = parse_frontmatter(text).unwrap();
         assert_eq!(front.name, "demo");
-        assert_eq!(front.description, "Haz cosas");
+        assert_eq!(front.description, "Do things");
         assert!(!front.model_invocable);
     }
 
     #[test]
     fn body_strips_the_frontmatter() {
         let dir = temp_dir("body");
-        write_skill(&dir, "demo", "---\nname: demo\n---\n# Cuerpo\ntexto\n");
+        write_skill(&dir, "demo", "---\nname: demo\n---\n# Body\ntext\n");
         let skill = discover(&[(Origin::Global, dir.clone())]).remove(0);
-        assert_eq!(skill.body().unwrap(), "# Cuerpo\ntexto\n");
+        assert_eq!(skill.body().unwrap(), "# Body\ntext\n");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -411,24 +411,24 @@ mod tests {
     fn discover_skips_invalid_and_duplicate_skills_and_local_wins() {
         let local = temp_dir("local");
         let global = temp_dir("global");
-        write_skill(&local, "uno", "---\nname: uno\ndescription: primero\n---\n");
-        write_skill(&local, "roto", "sin frontmatter");
+        write_skill(&local, "one", "---\nname: one\ndescription: first\n---\n");
+        write_skill(&local, "broken", "no frontmatter");
         write_skill(
             &global,
-            "uno-copia",
-            "---\nname: uno\ndescription: segundo\n---\n",
+            "one-copia",
+            "---\nname: one\ndescription: second\n---\n",
         );
-        write_skill(&global, "dos", "---\nname: dos\ndescription: otro\n---\n");
+        write_skill(&global, "two", "---\nname: two\ndescription: other\n---\n");
 
         let skills = discover(&[
             (Origin::Local, local.clone()),
             (Origin::Global, global.clone()),
         ]);
         let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["dos", "uno"]);
-        assert_eq!(skills[1].description, "primero");
-        assert_eq!(skills[1].origin, Origin::Local);
-        assert_eq!(skills[0].origin, Origin::Global);
+        assert_eq!(names, ["one", "two"]);
+        assert_eq!(skills[0].description, "first");
+        assert_eq!(skills[0].origin, Origin::Local);
+        assert_eq!(skills[1].origin, Origin::Global);
         fs::remove_dir_all(local).unwrap();
         fs::remove_dir_all(global).unwrap();
     }
@@ -439,7 +439,7 @@ mod tests {
         long.description = "x".repeat(400);
         let skills = vec![sample("visible", true), sample("manual", false), long];
         let section = index(&skills, &names_in(&skills, Scope::All));
-        assert!(section.contains("- visible: desc de visible"));
+        assert!(section.contains("- visible: visible desc"));
         assert!(!section.contains("manual"));
         assert!(section.contains('…'));
         assert!(index(&[sample("manual", false)], &set(&["manual"])).is_empty());
@@ -471,14 +471,14 @@ mod tests {
         let skills = vec![sample("visible", true), sample("manual", false), local];
         match expand("/skills", &skills, &set(&["visible"])) {
             Some(Expanded::List(text)) => {
-                assert!(text.contains("activos para el modelo: 1"));
+                assert!(text.contains("active for the model: 1"));
                 assert!(
                     text.lines()
-                        .any(|l| l.starts_with("* visible") && l.ends_with("desc de visible"))
+                        .any(|l| l.starts_with("* visible") && l.ends_with("visible desc"))
                 );
-                assert!(text.contains("Locales\n  propio"));
-                assert!(text.contains("Globales\n"));
-                assert!(text.contains("manual (solo /skill)  desc de manual"));
+                assert!(text.contains("Local\n  propio"));
+                assert!(text.contains("Global\n"));
+                assert!(text.contains("manual (/skill only)  manual desc"));
             }
             _ => panic!("expected a list"),
         }
@@ -532,14 +532,14 @@ mod tests {
         write_skill(
             &dir,
             "demo",
-            "---\nname: demo\ndescription: d\n---\nPASO 1\n",
+            "---\nname: demo\ndescription: d\n---\nSTEP 1\n",
         );
         let skills = discover(&[(Origin::Global, dir.clone())]);
-        match expand("/skill demo revisa main.rs", &skills, &set(&[])) {
+        match expand("/skill demo review main.rs", &skills, &set(&[])) {
             Some(Expanded::Turn(message)) => {
-                assert!(message.contains("PASO 1"));
+                assert!(message.contains("STEP 1"));
                 assert!(!message.contains("name: demo"));
-                assert!(message.ends_with("# Tarea\nrevisa main.rs"));
+                assert!(message.ends_with("# Task\nreview main.rs"));
             }
             _ => panic!("expected a turn"),
         }

@@ -298,14 +298,14 @@ mod tests {
 
     #[test]
     fn wraps_paragraphs_to_the_width() {
-        let lines = render("uno dos tres cuatro cinco", 10);
-        assert_eq!(text(&lines), ["uno dos", "tres", "cuatro", "cinco"]);
+        let lines = render("one two three four five", 10);
+        assert_eq!(text(&lines), ["one two", "three four", "five"]);
     }
 
     #[test]
     fn headings_lose_their_markers_and_become_bold() {
-        let lines = render("# Título", 40);
-        assert_eq!(text(&lines), ["Título"]);
+        let lines = render("# Title", 40);
+        assert_eq!(text(&lines), ["Title"]);
         assert!(
             lines[0].spans[0]
                 .style
@@ -316,10 +316,10 @@ mod tests {
 
     #[test]
     fn lists_get_bullets_and_numbers() {
-        let lines = render("- uno\n- dos\n\n1. primero\n2. segundo", 40);
+        let lines = render("- one\n- two\n\n1. first\n2. second", 40);
         assert_eq!(
             text(&lines),
-            ["• uno", "• dos", "", "1. primero", "2. segundo"]
+            ["• one", "• two", "", "1. first", "2. second"]
         );
     }
 
@@ -331,19 +331,19 @@ mod tests {
 
     #[test]
     fn emphasis_applies_styles_without_markers() {
-        let lines = render("uno **negrita** y *cursiva*", 40);
-        assert_eq!(text(&lines), ["uno negrita y cursiva"]);
+        let lines = render("one **bold** y *italic*", 40);
+        assert_eq!(text(&lines), ["one bold y italic"]);
         let bold = lines[0]
             .spans
             .iter()
-            .find(|s| s.content == "negrita")
+            .find(|s| s.content == "bold")
             .expect("bold span");
         assert!(bold.style.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]
     fn inline_code_is_yellow() {
-        let lines = render("usa `ls -la`", 40);
+        let lines = render("use `ls -la`", 40);
         let code = lines[0]
             .spans
             .iter()
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn partial_markdown_while_streaming_does_not_panic() {
-        let lines = render("texto **sin cerrar\n```\ncódigo a medias", 30);
+        let lines = render("text **unclosed\n```\npartial code", 30);
         assert!(!lines.is_empty());
     }
 }

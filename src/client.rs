@@ -43,7 +43,7 @@ impl Provider {
         match &self.auth {
             Auth::None => Ok(request),
             Auth::Key(key) => Ok(request.bearer_auth(key)),
-            Auth::Missing(var) => Err(format!("falta la variable de entorno {var}")),
+            Auth::Missing(var) => Err(format!("environment variable {var} is missing")),
         }
     }
 }
@@ -64,8 +64,8 @@ pub struct Reply {
 
 impl Client {
     pub fn load() -> Result<Self, String> {
-        let config_path = providers::config_path()
-            .ok_or("No se encuentra HOME; define LIGHT_PROVIDERS_CONFIG.")?;
+        let config_path =
+            providers::config_path().ok_or("HOME not found; set LIGHT_PROVIDERS_CONFIG.")?;
         let configs = providers::load_providers(&config_path)?;
         let state_path = providers::state_path();
         let saved = state_path.as_deref().and_then(providers::load_state);
@@ -146,13 +146,13 @@ impl Client {
         if activated {
             self.select(&name, &model)?;
         }
-        let mut message = format!("Proveedor «{name}» guardado.");
+        let mut message = format!("Provider \"{name}\" saved.");
         if !activated {
-            message.push_str(" Elígelo con /model.");
+            message.push_str(" Select it with /model.");
         }
         if let Some(var) = missing {
             message.push_str(&format!(
-                " Define {var} en tu shell y reinicia light para usarlo."
+                " Set {var} in your shell and restart light to use it."
             ));
         }
         Ok(message)
@@ -170,7 +170,7 @@ impl Client {
             return Err(match self.provider_names().as_slice() {
                 [] => providers::NO_PROVIDERS.to_string(),
                 names => format!(
-                    "No hay proveedor «{provider}». Proveedores: {}.",
+                    "No provider \"{provider}\". Providers: {}.",
                     names.join(", ")
                 ),
             });
@@ -185,7 +185,7 @@ impl Client {
             return Ok(());
         };
         providers::save_provider(path, config)
-            .map_err(|err| format!("No se pudo guardar {}: {err}", path.display()))
+            .map_err(|err| format!("Could not save {}: {err}", path.display()))
     }
 
     pub fn save_selection(&self) -> io::Result<()> {
@@ -197,7 +197,7 @@ impl Client {
 
     pub fn models_of(&self, provider: &str) -> Result<Vec<String>, String> {
         let Some(provider) = self.providers.iter().find(|p| p.name == provider) else {
-            return Err(format!("no hay proveedor «{provider}»"));
+            return Err(format!("no provider \"{provider}\""));
         };
         let response = provider
             .authorize(self.http.get(format!("{}/models", provider.base_url)))?

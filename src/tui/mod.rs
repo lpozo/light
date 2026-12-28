@@ -65,20 +65,20 @@ const MAX_COMPOSER_ROWS: usize = 6;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const SHORTCUTS: &str = "Atajos:
-  Enter                enviar el mensaje
-  Alt+Enter o Ctrl+J   nueva línea
-  ↑ / ↓                historial (con una sola línea)
-  PgUp / PgDn          desplazar media pantalla (fullscreen)
-  rueda del ratón      desplazar (fullscreen)
-  Ctrl+Home            ir al principio de la transcripción (fullscreen)
-  Ctrl+End             volver al final y seguir la salida (fullscreen)
-  Ctrl+F               buscar en la transcripción (fullscreen)
-  Esc                  cancela el turno en curso
-  Ctrl+O               expandir o contraer salidas de herramientas
-  Ctrl+T               mostrar u ocultar el pensamiento del modelo
-  Ctrl+L               limpiar la pantalla
-  Ctrl+C               salir";
+const SHORTCUTS: &str = "Shortcuts:
+  Enter                send the message
+  Alt+Enter or Ctrl+J  new line
+  ↑ / ↓                message history (single-line only)
+  PgUp / PgDn          scroll half a screen (fullscreen)
+  mouse wheel          scroll (fullscreen)
+  Ctrl+Home            go to the start of the transcript (fullscreen)
+  Ctrl+End             return to the end and follow output (fullscreen)
+  Ctrl+F               search the transcript (fullscreen)
+  Esc                  cancel the current turn
+  Ctrl+O               expand or collapse tool output
+  Ctrl+T               show or hide the model's reasoning
+  Ctrl+L               clear the screen
+  Ctrl+C               exit";
 
 pub(super) struct Info {
     pub model: String,
@@ -275,7 +275,7 @@ impl App {
             app.push(
                 Kind::Info,
                 format!(
-                    "No hay proveedores configurados. Añade uno; se guarda en {}.",
+                    "No providers configured. Add one; it is saved in {}.",
                     app.info.providers_path
                 ),
             );
@@ -400,31 +400,28 @@ impl App {
             }
             Reply::Cancelled => {
                 self.finish_streaming();
-                self.push(Kind::Info, "Turno cancelado.");
+                self.push(Kind::Info, "Turn cancelled.");
             }
             Reply::Catalog(catalog) => {
                 for provider in &catalog.providers {
                     if let Err(err) = &provider.models {
-                        self.push(
-                            Kind::Error,
-                            format!("{} no disponible: {err}", provider.name),
-                        );
+                        self.push(Kind::Error, format!("{} unavailable: {err}", provider.name));
                     }
                 }
                 if catalog.choices().is_empty() {
-                    self.push(Kind::Error, "No hay modelos disponibles.");
+                    self.push(Kind::Error, "No models available.");
                 } else {
                     self.picker = Some(Picker::new(catalog));
                 }
             }
             Reply::Started(session_dir) => self.push(
                 Kind::Info,
-                format!("Nueva conversación · sesión: {session_dir}"),
+                format!("New conversation · session: {session_dir}"),
             ),
             Reply::Resumed(history) => {
                 self.clear_screen();
                 self.push_history(history);
-                self.push(Kind::Info, "Conversación retomada.");
+                self.push(Kind::Info, "Conversation resumed.");
             }
             Reply::Quit => self.should_quit = true,
         }

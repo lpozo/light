@@ -39,7 +39,7 @@ pub fn run_bash(
         .spawn()
     {
         Ok(child) => child,
-        Err(err) => return format!("No se pudo iniciar bash: {err}"),
+        Err(err) => return format!("Could not start bash: {err}"),
     };
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
@@ -53,7 +53,7 @@ pub fn run_bash(
             Ok(None) if cancel.load(Ordering::SeqCst) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return "Cancelado por el usuario.".to_string();
+                return "Cancelled by the user.".to_string();
             }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
@@ -61,7 +61,7 @@ pub fn run_bash(
                 return format!("Timed out after {}s.", timeout.as_secs());
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(err) => return format!("Error esperando al comando: {err}"),
+            Err(err) => return format!("Error waiting for the command: {err}"),
         }
     };
 
@@ -105,7 +105,7 @@ mod tests {
         });
         let out = run_bash("sleep 10", &[], TIMEOUT, &CANCEL);
         setter.join().unwrap();
-        assert_eq!(out, "Cancelado por el usuario.");
+        assert_eq!(out, "Cancelled by the user.");
     }
 
     #[test]

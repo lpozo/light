@@ -1,11 +1,11 @@
 use crate::providers::ProviderConfig;
 
-pub const FIELDS: [&str; 4] = ["Nombre", "URL base", "Modelo", "Variable de la clave"];
+pub const FIELDS: [&str; 4] = ["Name", "Base URL", "Model", "Key variable"];
 pub const HINTS: [&str; 4] = [
-    "Identificador sin espacios. Si ya existe, se sustituye.",
-    "URL compatible con OpenAI, p. ej. https://openrouter.ai/api/v1",
-    "Id del modelo, p. ej. anthropic/claude-haiku-4.5",
-    "Opcional. Variable de entorno con la clave, p. ej. OPENROUTER_API_KEY",
+    "Identifier without spaces. If it already exists, it is replaced.",
+    "OpenAI-compatible URL, e.g. https://openrouter.ai/api/v1",
+    "Model id, e.g. anthropic/claude-haiku-4.5",
+    "Optional. Environment variable holding the key, e.g. OPENROUTER_API_KEY",
 ];
 pub const KEY_FIELD: usize = 3;
 
@@ -84,27 +84,25 @@ impl ProviderForm {
         let base_url = self.value(1).trim_end_matches('/');
         let model = self.value(2);
         if name.is_empty() {
-            return Err("Falta el nombre del proveedor.".to_string());
+            return Err("Provider name is required.".to_string());
         }
         if !name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
-            return Err("El nombre solo admite letras, números, «-» y «_».".to_string());
+            return Err("Name may only contain letters, numbers, \"-\" and \"_\".".to_string());
         }
         if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-            return Err("La URL base debe empezar por http:// o https://.".to_string());
+            return Err("Base URL must start with http:// or https://.".to_string());
         }
         if model.is_empty() {
-            return Err("Falta el modelo.".to_string());
+            return Err("Model is required.".to_string());
         }
         let key_var = self.key_var();
         if let Some(var) = key_var
             && !is_env_name(var)
         {
-            return Err(
-                "Solo el nombre de la variable, en mayúsculas: no pegues la clave.".to_string(),
-            );
+            return Err("Only the variable name, in uppercase: do not paste the key.".to_string());
         }
         Ok(ProviderConfig {
             name: name.to_string(),
@@ -214,7 +212,7 @@ mod tests {
 
     #[test]
     fn leaving_an_unknown_name_keeps_the_fields_empty() {
-        let form = typed_name(stored(), "nuevo");
+        let form = typed_name(stored(), "new");
         assert_eq!(form.value(1), "");
         assert_eq!(form.value(2), "");
     }

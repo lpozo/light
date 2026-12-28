@@ -176,8 +176,8 @@ mod tests {
     #[test]
     fn replace_with_leaves_a_single_summary_group() {
         let mut context = Context::default();
-        context.add(vec![json!({ "role": "user", "content": "uno" })]);
-        context.add(vec![json!({ "role": "user", "content": "dos" })]);
+        context.add(vec![json!({ "role": "user", "content": "one" })]);
+        context.add(vec![json!({ "role": "user", "content": "two" })]);
         context.replace_with("resumen".to_string());
         let messages = context.messages();
         assert_eq!(messages.len(), 1);
@@ -190,10 +190,10 @@ mod tests {
 
     fn sample() -> Context {
         let mut context = Context::default();
-        context.add(text("uno"));
-        context.add(text("dos"));
-        context.add(text("tres"));
-        context.add(text("cuatro"));
+        context.add(text("one"));
+        context.add(text("two"));
+        context.add(text("three"));
+        context.add(text("four"));
         context
     }
 
@@ -209,7 +209,7 @@ mod tests {
     fn drop_removes_only_the_listed_groups() {
         let mut context = sample();
         context.apply(Op::Drop { ids: vec![2, 3] });
-        assert_eq!(contents(&context), ["uno", "cuatro"]);
+        assert_eq!(contents(&context), ["one", "four"]);
     }
 
     #[test]
@@ -221,16 +221,16 @@ mod tests {
         });
         let texts = contents(&context);
         assert_eq!(texts.len(), 3);
-        assert_eq!(texts[0], "uno");
+        assert_eq!(texts[0], "one");
         assert_eq!(texts[1], format!("{SUMMARY_PREFIX}resumen"));
-        assert_eq!(texts[2], "cuatro");
+        assert_eq!(texts[2], "four");
     }
 
     #[test]
     fn remove_from_discards_groups_from_the_given_id() {
         let mut context = sample();
         context.remove_from(3);
-        assert_eq!(contents(&context), ["uno", "dos"]);
+        assert_eq!(contents(&context), ["one", "two"]);
     }
 
     #[test]
@@ -238,14 +238,14 @@ mod tests {
         let op: Op = serde_json::from_str(r#"{"op":"drop","ids":[1,4]}"#).unwrap();
         let mut context = sample();
         context.apply(op);
-        assert_eq!(contents(&context), ["dos", "tres"]);
+        assert_eq!(contents(&context), ["two", "three"]);
     }
 
     #[test]
     fn describe_lists_ids_and_previews() {
         let described = sample().describe();
         assert_eq!(described[0].id, 1);
-        assert_eq!(described[0].preview, "uno");
+        assert_eq!(described[0].preview, "one");
     }
 
     #[test]
@@ -253,7 +253,7 @@ mod tests {
         let mut context = sample();
         context.apply(Op::Drop { ids: vec![2] });
         context.replace_with("resumen".to_string());
-        context.add(text("cinco"));
+        context.add(text("five"));
         let events = context.take_journal();
         let rebuilt = Context::from_events(&events);
         assert_eq!(contents(&rebuilt), contents(&context));
@@ -265,7 +265,7 @@ mod tests {
         let mut context = sample();
         context.clear();
         assert!(context.is_empty());
-        assert_eq!(context.add(text("nuevo")), 1);
+        assert_eq!(context.add(text("new")), 1);
         let events = context.take_journal();
         assert!(matches!(events[4], Event::Clear));
     }

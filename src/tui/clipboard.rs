@@ -28,5 +28,5 @@ pub(super) fn copy(text: &str) -> Result<(), String> {
             Err(format!("{} ha fallado", tool[0]))
         };
     }
-    Err("no encuentro pbcopy, wl-copy ni xclip".to_string())
+    Err("could not find pbcopy, wl-copy or xclip".to_string())
 }

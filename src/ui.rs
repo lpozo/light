@@ -37,14 +37,11 @@ impl Ui for PlainUi {
     fn tool_output(&mut self, _output: &str) {}
 
     fn approve(&mut self, _label: &str) -> bool {
-        print!("  ¿ejecutar? [s/N] ");
+        print!("  run? [y/N] ");
         let _ = io::stdout().flush();
         let mut answer = String::new();
         io::stdin().read_line(&mut answer).is_ok()
-            && matches!(
-                answer.trim().to_lowercase().as_str(),
-                "s" | "si" | "sí" | "y" | "yes"
-            )
+            && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
     }
 }
 

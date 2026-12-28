@@ -60,7 +60,7 @@ pub fn listing(catalog: &Catalog) -> String {
             out.push('\n');
         }
         if provider.name == active.provider {
-            out.push_str(&format!("{} (activo)\n", provider.name));
+            out.push_str(&format!("{} (active)\n", provider.name));
         } else {
             out.push_str(&format!("{}\n", provider.name));
         }
@@ -76,12 +76,12 @@ pub fn listing(catalog: &Catalog) -> String {
                 }
                 if models.len() > LIST_LIMIT {
                     out.push_str(&format!(
-                        "    … y {} más; busca con /model <texto>\n",
+                        "    … and {} more; search with /model <text>\n",
                         models.len() - LIST_LIMIT
                     ));
                 }
             }
-            Err(err) => out.push_str(&format!("  no disponible: {err}\n")),
+            Err(err) => out.push_str(&format!("  unavailable: {err}\n")),
         }
     }
     out.trim_end().to_string()
@@ -96,7 +96,7 @@ pub fn command(client: &mut Client, args: &str) -> String {
         [] => listing(&catalog(client)),
         [provider, model] => select(client, provider, model),
         [text] => find(client, text),
-        _ => "Uso: /model [proveedor] [modelo]".to_string(),
+        _ => "Usage: /model [provider] [model]".to_string(),
     }
 }
 
@@ -137,19 +137,19 @@ fn find(client: &mut Client, text: &str) -> String {
         })
         .collect();
     if matches.is_empty() {
-        return format!("No hay modelos que coincidan con «{text}». Usa /model para ver la lista.");
+        return format!("No models match \"{text}\". Use /model to see the list.");
     }
-    let mut out = format!("Modelos que coinciden con «{text}»:");
+    let mut out = format!("Models matching \"{text}\":");
     for (provider, model) in matches.iter().take(MATCH_LIMIT) {
         out.push_str(&format!("\n  {provider}  {model}"));
     }
     if matches.len() > MATCH_LIMIT {
         out.push_str(&format!(
-            "\n  … y {} más; afina la búsqueda",
+            "\n  … and {} more; narrow the search",
             matches.len() - MATCH_LIMIT
         ));
     }
-    out.push_str("\nCambia con /model <proveedor> <modelo>.");
+    out.push_str("\nSwitch with /model <provider> <model>.");
     out
 }
 
@@ -157,7 +157,7 @@ pub fn select(client: &mut Client, provider: &str, model: &str) -> String {
     match client.select(provider, model) {
         Ok(()) => {
             let _ = client.save_selection();
-            format!("Modelo: {model} ({provider}).")
+            format!("Model: {model} ({provider}).")
         }
         Err(err) => err,
     }
@@ -186,8 +186,8 @@ mod tests {
     #[test]
     fn unknown_provider_is_reported_with_the_available_ones() {
         let mut client = Client::for_tests();
-        let text = command(&mut client, "nope modelo");
-        assert!(text.contains("No hay proveedor «nope»"));
+        let text = command(&mut client, "nope model");
+        assert!(text.contains("No provider \"nope\""));
         assert!(text.contains("ollama"));
     }
 
@@ -196,7 +196,7 @@ mod tests {
         let mut client = Client::for_tests();
         assert_eq!(
             command(&mut client, "a b c"),
-            "Uso: /model [proveedor] [modelo]"
+            "Usage: /model [provider] [model]"
         );
     }
 }

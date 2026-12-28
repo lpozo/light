@@ -79,10 +79,7 @@ pub(super) fn render_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
     picker.offset.set(start);
 
     let lines: Vec<Line> = if visible.is_empty() {
-        vec![Line::from(Span::styled(
-            "  sin coincidencias",
-            Style::new().dim(),
-        ))]
+        vec![Line::from(Span::styled("  no matches", Style::new().dim()))]
     } else {
         let name_width = visible
             .iter()
@@ -107,13 +104,13 @@ pub(super) fn render_picker(frame: &mut Frame, area: Rect, picker: &Picker) {
     };
 
     let title = if picker.filter.is_empty() {
-        " modelos ".to_string()
+        " models ".to_string()
     } else {
-        format!(" modelos · filtro: {} ", picker.filter)
+        format!(" models · filter: {} ", picker.filter)
     };
     let block = Block::bordered()
         .title(title)
-        .title_bottom(" ↑↓ mover · escribe para filtrar · Enter elegir · Esc cerrar ")
+        .title_bottom(" ↑↓ move · type to filter · Enter select · Esc close ")
         .cyan();
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }

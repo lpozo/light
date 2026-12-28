@@ -45,16 +45,16 @@ pub(super) fn push_banner(rows: &mut Vec<Row>, info: &str) {
 pub(super) fn push_thinking(rows: &mut Vec<Row>, text: &str, width: usize, expanded: bool) {
     let style = Style::new().dim().italic();
     let count = text.lines().count();
-    let lines = if count == 1 { "línea" } else { "líneas" };
+    let lines = if count == 1 { "line" } else { "lines" };
     let (prefix, action) = if expanded {
-        ("▾ ", "Ctrl+T oculta")
+        ("▾ ", "Ctrl+T hides")
     } else {
-        ("▸ ", "Ctrl+T muestra")
+        ("▸ ", "Ctrl+T shows")
     };
     push_text(
         rows,
         prefix,
-        &format!("pensamiento · {count} {lines} · {action}"),
+        &format!("reasoning · {count} {lines} · {action}"),
         width,
         style,
     );
@@ -235,10 +235,7 @@ impl App {
                             push_text(
                                 &mut rows,
                                 "  ",
-                                &format!(
-                                    "… +{} líneas (Ctrl+O expande)",
-                                    output_rows.len() - shown
-                                ),
+                                &format!("… +{} lines (Ctrl+O expands)", output_rows.len() - shown),
                                 width,
                                 Style::new().dim().italic(),
                             );

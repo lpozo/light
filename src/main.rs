@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::process::exit(1);
     });
     let config = mcp::load_config().unwrap_or_else(|err| {
-        eprintln!("mcp: configuración inválida: {err}");
+        eprintln!("mcp: invalid config: {err}");
         BTreeMap::new()
     });
     let mcp = mcp::Mcp::with_config(config);
@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         model: if has_providers {
             client.model.clone()
         } else {
-            "sin proveedor".to_string()
+            "no provider".to_string()
         },
         session_dir: session.dir().display().to_string(),
         mcp_servers: mcp.server_count(),
@@ -104,7 +104,7 @@ fn inline_from_env() -> bool {
         Ok("fullscreen") | Err(_) => false,
         Ok(other) => {
             eprintln!(
-                "LIGHT_TUI debe ser «inline» o «fullscreen», no «{other}»; se usa fullscreen."
+                "LIGHT_TUI must be \"inline\" or \"fullscreen\", not \"{other}\"; using fullscreen."
             );
             false
         }
@@ -126,14 +126,14 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
     for line in banner::plain(&banner::info(&info.model, info.has_providers, &dir)) {
         println!("{line}");
     }
-    println!("sesión: {}\n", info.session_dir);
+    println!("session: {}\n", info.session_dir);
     if !info.has_providers {
         println!(
-            "Sin proveedores configurados. Añádelos desde la TUI (/provider) o edita {}.",
+            "No providers configured. Add one from the TUI (/provider) or edit {}.",
             info.providers_path
         );
     }
-    println!("/exit para salir\n");
+    println!("/exit to quit\n");
 
     let mut ui = PlainUi;
     loop {
@@ -156,10 +156,10 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 match &action {
                     Action::Turn { .. } => println!(),
                     Action::Command(Command::Compact) => {
-                        println!("Compactando la conversación…")
+                        println!("Summarizing the conversation…")
                     }
                     Action::Command(Command::MemorySuggest) => {
-                        println!("Buscando recuerdos en la conversación…")
+                        println!("Looking for memories in the conversation…")
                     }
                     _ => {}
                 }
@@ -179,14 +179,14 @@ fn print_reply(reply: Reply, agent: &Agent) {
         Reply::Text(_) => println!("\n[{}]\n", agent.budget()),
         Reply::Info(text) => println!("{text}\n"),
         Reply::Error(text) => eprintln!("Error: {text}\n"),
-        Reply::Cancelled => eprintln!("\nError: turno cancelado"),
+        Reply::Cancelled => eprintln!("\nError: turn cancelled"),
         Reply::Catalog(catalog) => println!("{}\n", models::listing(&catalog)),
-        Reply::Started(dir) => println!("Nueva conversación · sesión: {dir}\n"),
+        Reply::Started(dir) => println!("New conversation · session: {dir}\n"),
         Reply::Resumed(history) => {
             for message in history {
                 print_message(message);
             }
-            println!("\nConversación retomada.\n");
+            println!("\nConversation resumed.\n");
         }
         Reply::Quit => {}
     }

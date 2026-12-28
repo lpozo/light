@@ -74,11 +74,8 @@ impl App {
         }
         let text = selected_text(&self.transcript_lines(self.view.get().width), &selection);
         let message = match (self.copy)(&text) {
-            Ok(()) => format!(
-                "Copiado al portapapeles: {} caracteres.",
-                text.chars().count()
-            ),
-            Err(err) => format!("No se pudo copiar: {err}"),
+            Ok(()) => format!("Copied to clipboard: {} characters.", text.chars().count()),
+            Err(err) => format!("Could not copy: {err}"),
         };
         self.push(Kind::Info, message);
     }
@@ -187,9 +184,9 @@ mod tests {
     #[test]
     fn soft_wrapped_rows_are_joined_with_spaces_and_hard_rows_with_newlines() {
         let rows = vec![
-            row("instala la", false),
+            row("install the", false),
             row("variable", true),
-            row("siguiente", false),
+            row("follow", false),
         ];
         let selection = Selection {
             anchor: point(0, 0),
@@ -197,7 +194,7 @@ mod tests {
         };
         assert_eq!(
             selected_text(&rows, &selection),
-            "instala la variable\nsigui"
+            "install the variable\nfollo"
         );
     }
 

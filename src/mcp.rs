@@ -59,14 +59,14 @@ impl ServerConfig {
 }
 
 pub fn host_of(url: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|err| format!("URL no válida: {err}"))?;
+    let parsed = reqwest::Url::parse(url).map_err(|err| format!("invalid URL: {err}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("La URL debe ser http o https: {url}"));
+        return Err(format!("URL must be http or https: {url}"));
     }
     parsed
         .host_str()
         .map(str::to_string)
-        .ok_or_else(|| format!("La URL no tiene servidor: {url}"))
+        .ok_or_else(|| format!("URL has no host: {url}"))
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -125,8 +125,8 @@ impl StdioLink {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let stdin = child.stdin.take().ok_or("sin stdin")?;
-        let stdout = child.stdout.take().ok_or("sin stdout")?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -159,13 +159,15 @@ impl StdioLink {
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
-                .ok_or_else(|| format!("{method}: sin respuesta"))?;
+                .ok_or_else(|| format!("{method}: no response"))?;
             let line = self
                 .lines
                 .recv_timeout(remaining)
                 .map_err(|err| match err {
-                    RecvTimeoutError::Timeout => format!("{method}: sin respuesta"),
-                    RecvTimeoutError::Disconnected => "el servidor cerró la conexión".to_string(),
+                    RecvTimeoutError::Timeout => format!("{method}: no response"),
+                    RecvTimeoutError::Disconnected => {
+                        "the server closed the connection".to_string()
+                    }
                 })?;
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -214,9 +216,9 @@ struct HttpLink {
 impl HttpLink {
     fn new(url: &str, token_env: Option<&str>) -> Result<Self, Box<dyn Error>> {
         let token = match token_env {
-            Some(name) => {
-                Some(env::var(name).map_err(|_| format!("la variable {name} no está definida"))?)
-            }
+            Some(name) => Some(
+                env::var(name).map_err(|_| format!("environment variable {name} is not set"))?,
+            ),
             None => None,
         };
         Ok(Self {
@@ -249,9 +251,9 @@ impl HttpLink {
         }
         match response.status() {
             StatusCode::UNAUTHORIZED => Err(match self.token {
-                Some(_) => "autenticación rechazada (401): revisa el token".into(),
+                Some(_) => "authentication rejected (401): check the token".into(),
                 None => {
-                    "el servidor pide autenticación (401): añade --token-env con una variable que tenga el token"
+                    "the server requires authentication (401): add --token-env with a variable holding the token"
                         .into()
                 }
             }),
@@ -303,7 +305,7 @@ fn read_event_response(reader: impl BufRead, id: u64) -> Result<Value, Box<dyn E
             data.clear();
         }
     }
-    response_with_id(&data, id).ok_or_else(|| "el stream terminó sin respuesta".into())
+    response_with_id(&data, id).ok_or_else(|| "stream ended without a response".into())
 }
 
 fn response_with_id(data: &str, id: u64) -> Option<Value> {
@@ -513,7 +515,7 @@ impl Mcp {
         }
         for name in names {
             if !known.contains(name) {
-                return Err(format!("No hay ningún servidor MCP «{name}»."));
+                return Err(format!("No MCP server \"{name}\"."));
             }
         }
         Ok(names.to_vec())
@@ -599,7 +601,7 @@ impl Mcp {
 
     pub fn call(&mut self, exposed_name: &str, arguments: Value) -> String {
         let Some(tool) = self.enabled_tool(exposed_name) else {
-            return format!("Error: herramienta MCP desconocida {exposed_name}");
+            return format!("Error: unknown MCP tool {exposed_name}");
         };
         let (server, name) = (tool.server, tool.name.clone());
         match self.servers[server].call_tool(&name, arguments) {
@@ -784,7 +786,7 @@ mod tests {
     fn http_servers_need_their_token_variable_to_exist() {
         assert!(
             HttpLink::new("http://127.0.0.1:9/mcp", Some("LIGHT_TEST_NO_SUCH_TOKEN"))
-                .is_err_and(|err| err.to_string().contains("no está definida"))
+                .is_err_and(|err| err.to_string().contains("is not set"))
         );
     }
 
@@ -839,7 +841,7 @@ mod tests {
             "mcp.example.com"
         );
         assert!(host_of("ftp://example.com").is_err());
-        assert!(host_of("no es una url").is_err());
+        assert!(host_of("not a url").is_err());
     }
 
     #[test]
