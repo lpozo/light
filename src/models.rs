@@ -155,7 +155,10 @@ fn find(client: &mut Client, text: &str) -> String {
 
 pub fn select(client: &mut Client, provider: &str, model: &str) -> String {
     match client.select(provider, model) {
-        Ok(()) => format!("Modelo: {model} ({provider})."),
+        Ok(()) => {
+            let _ = client.save_selection();
+            format!("Modelo: {model} ({provider}).")
+        }
         Err(err) => err,
     }
 }

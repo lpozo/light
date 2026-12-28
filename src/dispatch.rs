@@ -214,17 +214,10 @@ fn memory_suggest(agent: &mut Agent<Client>) -> Reply {
         Ok(Some(facts)) if facts.is_empty() => {
             Reply::Info("No he encontrado nada que valga la pena recordar.".to_string())
         }
-        Ok(Some(facts)) => {
-            let mut lines =
-                vec!["Recuerdos sugeridos (elige con /memory accept <números>):".to_string()];
-            lines.extend(
-                facts
-                    .iter()
-                    .enumerate()
-                    .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1)),
-            );
-            Reply::Info(lines.join("\n"))
-        }
+        Ok(Some(facts)) => Reply::Info(format!(
+            "Recuerdos sugeridos (elige con /memory accept <números>):\n{}",
+            numbered(&facts)
+        )),
         Err(err) => Reply::Error(err.to_string()),
     }
 }
@@ -234,15 +227,19 @@ fn list_memory(memory: &Memory) -> String {
     if facts.is_empty() {
         return "No hay recuerdos guardados. Añade uno con /memory add <texto>.".to_string();
     }
-    let lines: Vec<String> = facts
-        .iter()
-        .enumerate()
-        .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1))
-        .collect();
     format!(
         "Recuerdos (se envían al modelo en cada turno):\n{}",
-        lines.join("\n")
+        numbered(facts)
     )
+}
+
+fn numbered(items: &[String]) -> String {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| format!("  {:>2}  {item}", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

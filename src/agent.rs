@@ -89,7 +89,10 @@ impl Agent<Client> {
     }
 
     pub fn add_provider(&mut self, config: ProviderConfig) -> Result<String, String> {
-        self.model.add_provider(config)
+        self.model.save_provider(&config)?;
+        let text = self.model.add_provider(config)?;
+        let _ = self.model.save_selection();
+        Ok(text)
     }
 
     pub fn select_model(&mut self, provider: &str, model: &str) -> String {
