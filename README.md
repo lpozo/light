@@ -85,6 +85,8 @@ Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que puls
 
 Comandos:
 
+Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes. `Tab` completa el comando resaltado, `↑`/`↓` cambian el resaltado, `Enter` completa si el texto aún no es el comando completo (y lo ejecuta si lo es), y `Esc` cierra la lista.
+
 - `/model`: en la TUI abre un selector con los modelos de los proveedores de `providers.json`. Te mueves con `↑`/`↓`, `PgUp`/`PgDn` o `Home`/`End`, escribes para filtrar, eliges con `Enter` y cierras con `Esc`. El activo lleva un `*`. Los modelos de embeddings no se listan. En `--plain` solo imprime la lista.
 - `/model <texto>`: si el texto es un id de modelo, cambia a ese modelo; si no, lista los modelos que lo contienen (por ejemplo `/model haiku`).
 - `/model <proveedor> <modelo>`: cambia de proveedor y de modelo a la vez.
