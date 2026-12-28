@@ -3,6 +3,7 @@ use crate::client::Client;
 use crate::context::Context;
 use crate::conversation::{self, Event, Message};
 use crate::mcp::Mcp;
+use crate::memory;
 use crate::models;
 use crate::providers::ProviderConfig;
 use crate::session::Session;
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -70,9 +71,10 @@ pub struct Agent {
     cancel: Arc<AtomicBool>,
     skills: Vec<Skill>,
     skills_scope: Scope,
-    system: String,
     store: Option<PathBuf>,
     conversation: Option<String>,
+    memory_file: Option<PathBuf>,
+    memory: Vec<String>,
 }
 
 impl Agent {
@@ -99,10 +101,60 @@ impl Agent {
             cancel: Arc::new(AtomicBool::new(false)),
             skills,
             skills_scope: Scope::Off,
-            system: SYSTEM_PROMPT.to_string(),
             store: None,
             conversation: None,
+            memory_file: None,
+            memory: Vec::new(),
         }
+    }
+
+    pub fn set_memory_file(&mut self, path: Option<PathBuf>) {
+        self.memory_file = path;
+    }
+
+    fn reload_memory(&mut self) -> io::Result<()> {
+        self.memory = match &self.memory_file {
+            Some(path) => memory::load(path)?,
+            None => Vec::new(),
+        };
+        Ok(())
+    }
+
+    fn prompt(&self) -> String {
+        let mut prompt = SYSTEM_PROMPT.to_string();
+        if self.skills_scope.enabled() {
+            prompt.push_str(&skills::index(&self.skills, self.skills_scope));
+        }
+        if !self.memory.is_empty() {
+            prompt.push_str(
+                "\n\n# Memory\nFacts the user asked you to remember about them and their work. Use them when \
+they help; do not recite them unless they are relevant.\n",
+            );
+            for fact in &self.memory {
+                prompt.push_str(&format!("- {fact}\n"));
+            }
+        }
+        prompt
+    }
+
+    pub fn memory_command(&mut self, args: &str) -> String {
+        const USAGE: &str = "Uso: /memory [list] · /memory add <texto> · /memory del <número>";
+        let Some(path) = self.memory_file.clone() else {
+            return "No se guarda la memoria.".to_string();
+        };
+        let (action, rest) = args.split_once(' ').unwrap_or((args, ""));
+        let rest = rest.trim();
+        let result = match action {
+            "" | "list" => return list_memory(&path),
+            "add" => memory::add(&path, rest).map(|()| "Recuerdo añadido.".to_string()),
+            "del" => match rest.parse::<usize>() {
+                Ok(number) => memory::remove(&path, number)
+                    .map(|removed| format!("Recuerdo {number} borrado: {removed}")),
+                Err(_) => return USAGE.to_string(),
+            },
+            _ => return USAGE.to_string(),
+        };
+        result.unwrap_or_else(|err| format!("Error: {err}"))
     }
 
     pub fn set_store(&mut self, dir: Option<PathBuf>) {
@@ -115,11 +167,6 @@ impl Agent {
 
     pub fn set_skills(&mut self, scope: Scope) {
         self.skills_scope = scope;
-        self.system = if scope.enabled() {
-            format!("{SYSTEM_PROMPT}{}", skills::index(&self.skills, scope))
-        } else {
-            SYSTEM_PROMPT.to_string()
-        };
     }
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
@@ -130,7 +177,7 @@ impl Agent {
         Budget {
             elapsed_secs: self.started.elapsed().as_secs(),
             spend: self.spend,
-            used_tokens: self.context.tokens() + self.system.len() / 4,
+            used_tokens: self.context.tokens() + self.prompt().len() / 4,
             limit_tokens: self.context_limit,
         }
     }
@@ -267,7 +314,7 @@ impl Agent {
         if self.context.is_empty() {
             return Ok("No hay conversación que compactar.".to_string());
         }
-        let mut messages = vec![json!({ "role": "system", "content": self.system })];
+        let mut messages = vec![json!({ "role": "system", "content": self.prompt() })];
         messages.extend(self.context.messages());
         messages.push(json!({ "role": "user", "content": COMPACT_PROMPT }));
 
@@ -289,6 +336,9 @@ impl Agent {
     }
 
     pub fn turn(&mut self, input: &str, ui: &mut dyn Ui) -> Result<String, Box<dyn Error>> {
+        if let Err(err) = self.reload_memory() {
+            return Err(format!("no se pudo leer la memoria: {err}").into());
+        }
         let id = self
             .context
             .add(vec![json!({ "role": "user", "content": input })]);
@@ -348,7 +398,7 @@ impl Agent {
 
     fn complete(&mut self, ui: &mut dyn Ui) -> Result<Value, Box<dyn Error>> {
         let budget = self.budget().to_string();
-        let mut messages = vec![json!({ "role": "system", "content": self.system })];
+        let mut messages = vec![json!({ "role": "system", "content": self.prompt() })];
         messages.extend(self.context.messages());
         if let Some(last) = messages.last_mut() {
             let content = last["content"].as_str().unwrap_or_default();
@@ -414,6 +464,26 @@ impl Agent {
     }
 }
 
+fn list_memory(path: &Path) -> String {
+    match memory::load(path) {
+        Ok(facts) if facts.is_empty() => {
+            "No hay recuerdos guardados. Añade uno con /memory add <texto>.".to_string()
+        }
+        Ok(facts) => {
+            let lines: Vec<String> = facts
+                .iter()
+                .enumerate()
+                .map(|(index, fact)| format!("  {:>2}  {fact}", index + 1))
+                .collect();
+            format!(
+                "Recuerdos (se envían al modelo en cada turno):\n{}",
+                lines.join("\n")
+            )
+        }
+        Err(err) => format!("Error: {err}"),
+    }
+}
+
 fn strip_reasoning(text: &str) -> &str {
     let answer = text
         .rsplit_once("</think>")
@@ -443,11 +513,11 @@ mod tests {
         };
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), vec![skill]);
         assert_eq!(agent.skills_scope(), Scope::Off);
-        assert!(!agent.system.contains("# Skills"));
+        assert!(!agent.prompt().contains("# Skills"));
         agent.set_skills(Scope::All);
-        assert!(agent.system.contains("- demo: Haz algo"));
+        assert!(agent.prompt().contains("- demo: Haz algo"));
         agent.set_skills(Scope::Off);
-        assert!(!agent.system.contains("# Skills"));
+        assert!(!agent.prompt().contains("# Skills"));
     }
 
     #[test]
@@ -550,6 +620,27 @@ mod tests {
         let mut resumed = stored_agent(&dir);
         assert!(resumed.resume(&id).unwrap().is_empty());
         assert!(resumed.context.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn memory_command_manages_the_facts_sent_in_the_prompt() {
+        let dir = std::env::temp_dir().join(format!("light-agent-memory-{}", std::process::id()));
+        let path = dir.join("memory.md");
+        let mut agent = stored_agent(&dir);
+        agent.set_memory_file(Some(path.clone()));
+        assert!(agent.memory_command("").contains("No hay recuerdos"));
+        agent.memory_command("add Me llamo Pepe");
+        agent.memory_command("add Trabajo en light");
+        agent.reload_memory().unwrap();
+        assert!(agent.prompt().contains("- Me llamo Pepe"));
+        assert!(agent.memory_command("list").contains("Trabajo en light"));
+        assert!(agent.memory_command("del 1").contains("Me llamo Pepe"));
+        agent.reload_memory().unwrap();
+        assert!(!agent.prompt().contains("Me llamo Pepe"));
+        assert!(agent.prompt().contains("- Trabajo en light"));
+        assert!(agent.memory_command("del 9").starts_with("Error"));
+        assert!(agent.memory_command("borra todo").starts_with("Uso"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

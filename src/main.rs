@@ -7,6 +7,7 @@ mod conversation;
 mod ctx;
 mod markdown;
 mod mcp;
+mod memory;
 mod models;
 mod provider_form;
 mod providers;
@@ -76,6 +77,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut agent = Agent::new(client, session, auto_yes, context_limit, mcp, skills);
     agent.set_skills(skills_scope);
     agent.set_store(conversation::default_dir());
+    agent.set_memory_file(memory::default_path());
 
     if plain {
         run_plain(agent, info)?;
@@ -201,7 +203,7 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 }
                 Some(Command::Help) => {
                     println!(
-                        "Comandos: /new, /resume, /compact, /model, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
+                        "Comandos: /new, /resume, /compact, /model, /memory, /provider, /clear, /skills, /skill <nombre>, /help, /exit\n"
                     );
                     continue;
                 }
@@ -214,6 +216,10 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                 }
                 Some(Command::Model(args)) => {
                     println!("{}\n", agent.model_command(&args));
+                    continue;
+                }
+                Some(Command::Memory(args)) => {
+                    println!("{}\n", agent.memory_command(&args));
                     continue;
                 }
                 Some(Command::Unknown(other)) => {
