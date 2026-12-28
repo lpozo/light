@@ -80,7 +80,6 @@ pub(super) struct Info {
     pub session_dir: String,
     pub mcp_servers: usize,
     pub mcp_tools: usize,
-    pub warnings: Vec<String>,
     pub skills: Vec<Skill>,
     pub skills_scope: Scope,
     pub has_providers: bool,
@@ -195,6 +194,8 @@ pub(super) fn spawn_worker(
                 reply,
                 budget: agent.budget(),
                 model: agent.has_providers().then(|| agent.model().to_string()),
+                mcp_servers: agent.mcp_servers().len(),
+                mcp_tools: agent.mcp_tools(),
             };
             if events.send(message).is_err() {
                 break;
@@ -249,10 +250,6 @@ impl App {
             events,
             should_quit: false,
         };
-        let warnings = app.info.warnings.clone();
-        for warning in warnings {
-            app.push(Kind::Error, format!("MCP: no se pudo conectar a {warning}"));
-        }
         if !app.info.has_providers {
             app.push(
                 Kind::Info,
@@ -332,6 +329,8 @@ impl App {
                     reply,
                     budget,
                     model,
+                    mcp_servers,
+                    mcp_tools,
                 } => {
                     self.busy = false;
                     self.cancelling = false;
@@ -339,6 +338,8 @@ impl App {
                     if let Some(model) = model {
                         self.info.model = model;
                     }
+                    self.info.mcp_servers = mcp_servers;
+                    self.info.mcp_tools = mcp_tools;
                     self.show(reply);
                 }
             }

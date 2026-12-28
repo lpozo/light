@@ -100,6 +100,8 @@ Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes.
 - `/skills on [global|local|all]`: activa los skills para el modelo durante la sesión. Sin ámbito activa todos.
 - `/skills off`: desactiva los skills para el modelo.
 - `/skill <nombre> [tarea]`: aplica un skill a la tarea indicada, esté o no activado para el modelo.
+- `/mcp [on|off|list]`: activa o desactiva los servidores MCP para el modelo durante la sesión, o lista su estado. Sin argumento lista.
+- `/mcp add <nombre> <comando> [args...]`: guarda un servidor en `mcp.json` (no admite comillas ni variables de entorno). Si MCP está activado se conecta al momento; si no, se conecta al activarlo.
 - `/provider`: abre el formulario para añadir o sustituir un proveedor.
 - `/help`: muestra los atajos y los comandos.
 - `/exit` (o `/quit`): sale del programa.
@@ -128,7 +130,7 @@ Con `--plain` se usa un REPL de línea, con las mismas confirmaciones y los mism
 }
 ```
 
-Al arrancar, `light` lanza cada servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas. Cada herramienta se expone al modelo como `mcp__<servidor>__<herramienta>`. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
+Al arrancar no se lanza ningún servidor: MCP empieza desactivado, igual que los skills. Con `/mcp on` `light` lanza cada servidor, negocia el protocolo (revisión `2025-11-25`) y lista sus herramientas; con `/mcp off` dejan de ofrecerse al modelo. Cada herramienta se expone como `mcp__<servidor>__<herramienta>`. Las llamadas siguen la misma confirmación que `bash` (`[s/N]`, o nada con `--yes`).
 
 - Si un servidor no arranca o no responde, se muestra un aviso y el resto sigue funcionando.
 - Solo se usan los resultados de texto. Las imágenes y recursos no se pasan al modelo.

@@ -1,12 +1,12 @@
 use crate::paths;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
@@ -22,7 +22,7 @@ struct ConfigFile {
     servers: BTreeMap<String, ServerConfig>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ServerConfig {
     command: String,
     #[serde(default)]
@@ -31,22 +31,54 @@ pub struct ServerConfig {
     env: HashMap<String, String>,
 }
 
+impl ServerConfig {
+    pub fn new(command: &str, args: Vec<String>) -> Self {
+        Self {
+            command: command.to_string(),
+            args,
+            env: HashMap::new(),
+        }
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    match env::var_os("LIGHT_MCP_CONFIG") {
+        Some(path) => Some(PathBuf::from(path)),
+        None => paths::home_file(".config/light/mcp.json"),
+    }
+}
+
 pub fn load_config() -> Result<BTreeMap<String, ServerConfig>, Box<dyn Error>> {
-    let path = match env::var_os("LIGHT_MCP_CONFIG") {
-        Some(path) => PathBuf::from(path),
-        None => match paths::home_file(".config/light/mcp.json") {
-            Some(path) => path,
-            None => return Ok(BTreeMap::new()),
-        },
-    };
+    match config_path() {
+        Some(path) => read_config(&path),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+pub fn read_config(path: &Path) -> Result<BTreeMap<String, ServerConfig>, Box<dyn Error>> {
     if !path.exists() {
         return Ok(BTreeMap::new());
     }
-    let file: ConfigFile = serde_json::from_str(&fs::read_to_string(&path)?)?;
+    let file: ConfigFile = serde_json::from_str(&fs::read_to_string(path)?)?;
     Ok(file.servers)
 }
 
+pub fn save_server(path: &Path, name: &str, config: &ServerConfig) -> Result<(), Box<dyn Error>> {
+    let mut file: Value = match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => json!({}),
+        Err(err) => return Err(err.into()),
+    };
+    file["mcpServers"][name] = serde_json::to_value(config)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, serde_json::to_string_pretty(&file)? + "\n")?;
+    Ok(())
+}
+
 struct Server {
+    name: String,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -54,7 +86,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(config: &ServerConfig) -> Result<Self, Box<dyn Error>> {
+    fn start(name: &str, config: &ServerConfig) -> Result<Self, Box<dyn Error>> {
         let mut child = Command::new(&config.command)
             .args(&config.args)
             .envs(&config.env)
@@ -75,6 +107,7 @@ impl Server {
         });
 
         let mut server = Self {
+            name: name.to_string(),
             child,
             stdin,
             lines,
@@ -196,43 +229,65 @@ struct McpTool {
 
 #[derive(Default)]
 pub struct Mcp {
+    pending: BTreeMap<String, ServerConfig>,
     servers: Vec<Server>,
     tools: Vec<McpTool>,
 }
 
 impl Mcp {
-    pub fn connect(config: &BTreeMap<String, ServerConfig>) -> (Self, Vec<String>) {
-        let mut mcp = Self::default();
+    pub fn with_config(config: BTreeMap<String, ServerConfig>) -> Self {
+        Self {
+            pending: config,
+            ..Self::default()
+        }
+    }
+
+    pub fn queue(&mut self, name: &str, config: ServerConfig) {
+        self.pending.insert(name.to_string(), config);
+    }
+
+    pub fn knows(&self, name: &str) -> bool {
+        self.pending.contains_key(name) || self.has_server(name)
+    }
+
+    pub fn pending_names(&self) -> Vec<&str> {
+        self.pending.keys().map(String::as_str).collect()
+    }
+
+    pub fn connect_pending(&mut self) -> Vec<String> {
+        let pending = std::mem::take(&mut self.pending);
         let mut warnings = Vec::new();
-        for (name, server_config) in config {
-            let listed = Server::start(server_config).and_then(|mut server| {
-                let tools = server.list_tools()?;
-                Ok((server, tools))
-            });
-            match listed {
-                Ok((server, tools)) => {
-                    let index = mcp.servers.len();
-                    mcp.servers.push(server);
-                    for tool in tools {
-                        let Some(tool_name) = tool["name"].as_str() else {
-                            continue;
-                        };
-                        mcp.tools.push(McpTool {
-                            exposed_name: exposed_name(name, tool_name),
-                            server: index,
-                            name: tool_name.to_string(),
-                            description: tool["description"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .to_string(),
-                            schema: tool["inputSchema"].clone(),
-                        });
-                    }
-                }
-                Err(err) => warnings.push(format!("{name}: {err}")),
+        for (name, config) in pending {
+            if let Err(err) = self.connect(&name, &config) {
+                warnings.push(format!("{name}: {err}"));
             }
         }
-        (mcp, warnings)
+        warnings
+    }
+
+    fn connect(&mut self, name: &str, config: &ServerConfig) -> Result<usize, Box<dyn Error>> {
+        let mut server = Server::start(name, config)?;
+        let tools = server.list_tools()?;
+        let index = self.servers.len();
+        self.servers.push(server);
+        let before = self.tools.len();
+        for tool in tools {
+            let Some(tool_name) = tool["name"].as_str() else {
+                continue;
+            };
+            self.tools.push(McpTool {
+                exposed_name: exposed_name(name, tool_name),
+                server: index,
+                name: tool_name.to_string(),
+                description: tool["description"].as_str().unwrap_or_default().to_string(),
+                schema: tool["inputSchema"].clone(),
+            });
+        }
+        Ok(self.tools.len() - before)
+    }
+
+    fn has_server(&self, name: &str) -> bool {
+        self.servers.iter().any(|server| server.name == name)
     }
 
     pub fn server_count(&self) -> usize {
@@ -241,6 +296,21 @@ impl Mcp {
 
     pub fn tool_count(&self) -> usize {
         self.tools.len()
+    }
+
+    pub fn servers(&self) -> Vec<(&str, usize)> {
+        self.servers
+            .iter()
+            .enumerate()
+            .map(|(index, server)| {
+                let tools = self
+                    .tools
+                    .iter()
+                    .filter(|tool| tool.server == index)
+                    .count();
+                (server.name.as_str(), tools)
+            })
+            .collect()
     }
 
     pub fn definitions(&self) -> Vec<Value> {
@@ -321,8 +391,19 @@ mod tests {
     }
 
     #[test]
+    fn nothing_starts_until_the_pending_servers_are_connected() {
+        let mut mcp = Mcp::with_config(fixture_config());
+        assert_eq!(mcp.pending_names(), ["fake"]);
+        assert_eq!(mcp.server_count(), 0);
+        assert!(mcp.connect_pending().is_empty());
+        assert!(mcp.pending_names().is_empty());
+        assert_eq!(mcp.server_count(), 1);
+    }
+
+    #[test]
     fn connects_and_lists_tools_from_a_stdio_server() {
-        let (mcp, warnings) = Mcp::connect(&fixture_config());
+        let mut mcp = Mcp::with_config(fixture_config());
+        let warnings = mcp.connect_pending();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(mcp.server_count(), 1);
         assert!(mcp.has("mcp__fake__echo"));
@@ -331,7 +412,8 @@ mod tests {
 
     #[test]
     fn calls_a_tool_and_returns_its_text() {
-        let (mut mcp, _) = Mcp::connect(&fixture_config());
+        let mut mcp = Mcp::with_config(fixture_config());
+        mcp.connect_pending();
         let out = mcp.call("mcp__fake__echo", json!({ "text": "hola" }));
         assert_eq!(out, "echo: hola");
     }
@@ -347,10 +429,36 @@ mod tests {
                 env: HashMap::new(),
             },
         );
-        let (mcp, warnings) = Mcp::connect(&config);
+        let mut mcp = Mcp::with_config(config);
+        let warnings = mcp.connect_pending();
         assert_eq!(mcp.server_count(), 0);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].starts_with("missing:"));
+    }
+
+    #[test]
+    fn saves_a_server_and_keeps_the_rest_of_the_file() {
+        let dir = crate::testing::temp_dir("mcp-save");
+        let path = dir.join("mcp.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            &path,
+            r#"{"otro": true, "mcpServers": {"a": {"command": "x"}}}"#,
+        )
+        .unwrap();
+        save_server(
+            &path,
+            "b",
+            &ServerConfig::new("npx", vec!["-y".to_string()]),
+        )
+        .unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["otro"], true);
+        assert_eq!(saved["mcpServers"]["a"]["command"], "x");
+        assert_eq!(saved["mcpServers"]["b"]["command"], "npx");
+        assert_eq!(saved["mcpServers"]["b"]["args"], json!(["-y"]));
+        assert_eq!(read_config(&path).unwrap().len(), 2);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

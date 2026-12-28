@@ -10,6 +10,7 @@ pub enum Command {
     Memory(String),
     MemorySuggest,
     Provider,
+    Mcp(String),
     Unknown(String),
 }
 
@@ -32,6 +33,10 @@ const CATALOG: &[(&str, &str)] = &[
         "recuerdos sobre ti: list, add <texto>, del <número>, suggest, accept <números>",
     ),
     ("/provider", "añade un proveedor"),
+    (
+        "/mcp",
+        "activa o desactiva MCP, lista servidores o añade uno (/mcp [on|off|add <nombre> <comando> [args]])",
+    ),
     ("/clear", "borra la pantalla y el contexto del modelo"),
     (
         "/skills",
@@ -89,6 +94,12 @@ pub fn parse(input: &str) -> Option<Command> {
         .filter(|args| args.is_empty() || args.starts_with(' '))
     {
         return Some(Command::Resume(args.trim().to_string()));
+    }
+    if let Some(args) = input
+        .strip_prefix("/mcp")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(Command::Mcp(args.trim().to_string()));
     }
     Some(match input {
         "/exit" | "/quit" => Command::Exit,
@@ -151,6 +162,16 @@ mod tests {
             parse("/resumen"),
             Some(Command::Unknown("/resumen".to_string()))
         );
+    }
+
+    #[test]
+    fn parses_mcp_with_its_arguments() {
+        assert_eq!(parse("/mcp"), Some(Command::Mcp(String::new())));
+        assert_eq!(
+            parse("/mcp add fs npx -y server"),
+            Some(Command::Mcp("add fs npx -y server".to_string()))
+        );
+        assert_eq!(parse("/mcpx"), Some(Command::Unknown("/mcpx".to_string())));
     }
 
     #[test]

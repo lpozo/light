@@ -60,6 +60,8 @@ pub enum UiMsg {
         reply: Reply,
         budget: Budget,
         model: Option<String>,
+        mcp_servers: usize,
+        mcp_tools: usize,
     },
 }
 
