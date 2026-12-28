@@ -83,6 +83,8 @@ Cuando el asistente quiere ejecutar un comando, aparece un diálogo de aprobaci�
 
 Las salidas de herramientas se muestran resumidas (cinco líneas) hasta que pulses `Ctrl+O`.
 
+Puedes copiar texto de la transcripción arrastrando el ratón sobre él: al soltar el botón se copia al portapapeles (`pbcopy` en macOS, `wl-copy` o `xclip` en Linux). Las líneas que el ancho de la pantalla ha partido se copian unidas, así que una instrucción sale tal cual. Como light captura el ratón en pantalla completa, la selección nativa del terminal no funciona ahí; con `LIGHT_TUI=inline` sí.
+
 Comandos:
 
 Al escribir `/` se despliega la lista de comandos y se filtra mientras escribes. `Tab` completa el comando resaltado, `↑`/`↓` cambian el resaltado, `Enter` completa si el texto aún no es el comando completo (y lo ejecuta si lo es), y `Esc` cierra la lista.

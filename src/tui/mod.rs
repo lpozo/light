@@ -12,7 +12,7 @@ use crate::ui::{ChannelUi, Reply, UiMsg};
 use ratatui::backend::{Backend, ClearType};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseEventKind,
+    KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::terminal::disable_raw_mode;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -31,12 +31,14 @@ use std::thread;
 use std::time::Duration;
 
 mod actions;
+mod clipboard;
 mod composer;
 mod form;
 mod keys;
 mod picker;
 mod render;
 mod search;
+mod selection;
 mod text;
 mod transcript;
 
@@ -109,9 +111,12 @@ pub(super) struct Approval {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct View {
+    x: u16,
+    y: u16,
     width: usize,
     height: usize,
     max_scroll: usize,
+    top: usize,
 }
 
 pub(super) struct App {
@@ -127,6 +132,8 @@ pub(super) struct App {
     tick: usize,
     scroll: usize,
     view: Cell<View>,
+    selection: Option<selection::Selection>,
+    copy: fn(&str) -> Result<(), String>,
     inline: bool,
     flushed: usize,
     wipe: bool,
@@ -231,6 +238,8 @@ impl App {
             tick: 0,
             scroll: 0,
             view: Cell::new(View::default()),
+            selection: None,
+            copy: clipboard::copy,
             inline: info.inline,
             flushed: 0,
             wipe: false,
@@ -296,6 +305,13 @@ impl App {
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollUp => self.scroll_up(WHEEL_LINES),
                 MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(WHEEL_LINES),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    self.begin_selection(mouse.column, mouse.row)
+                }
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    self.extend_selection(mouse.column, mouse.row)
+                }
+                MouseEventKind::Up(MouseButton::Left) => self.finish_selection(),
                 _ => {}
             },
             _ => {}

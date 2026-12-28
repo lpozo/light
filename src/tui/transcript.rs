@@ -1,31 +1,50 @@
 use super::*;
 
-pub(super) fn push_user(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
-    for row in wrap(text, width.max(10)) {
-        lines.push(Line::from(Span::styled(row, Style::new().cyan().bold())));
+pub(super) struct Row {
+    pub(super) line: Line<'static>,
+    pub(super) soft: bool,
+    pub(super) indent: usize,
+}
+
+impl Row {
+    fn hard(line: Line<'static>) -> Self {
+        Self {
+            line,
+            soft: false,
+            indent: 0,
+        }
     }
 }
 
-pub(super) fn push_assistant(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
-    lines.extend(markdown::render(text, width));
+pub(super) fn push_user(rows: &mut Vec<Row>, text: &str, width: usize) {
+    for (row, soft) in wrap_rows(text, width.max(10)) {
+        rows.push(Row {
+            line: Line::from(Span::styled(row, Style::new().cyan().bold())),
+            soft,
+            indent: 0,
+        });
+    }
 }
 
-pub(super) fn push_text(
-    lines: &mut Vec<Line<'static>>,
-    prefix: &str,
-    text: &str,
-    width: usize,
-    style: Style,
-) {
-    let indent = " ".repeat(prefix.chars().count());
-    let body_width = width.saturating_sub(indent.chars().count()).max(10);
-    for (index, row) in wrap(text, body_width).into_iter().enumerate() {
-        let lead = if index == 0 {
-            prefix.to_string()
+pub(super) fn push_assistant(rows: &mut Vec<Row>, text: &str, width: usize) {
+    rows.extend(markdown::render(text, width).into_iter().map(Row::hard));
+}
+
+pub(super) fn push_text(rows: &mut Vec<Row>, prefix: &str, text: &str, width: usize, style: Style) {
+    let indent_width = prefix.chars().count();
+    let indent = " ".repeat(indent_width);
+    let body_width = width.saturating_sub(indent_width).max(10);
+    for (index, (row, soft)) in wrap_rows(text, body_width).into_iter().enumerate() {
+        let (lead, indent_of_row) = if index == 0 {
+            (prefix.to_string(), 0)
         } else {
-            indent.clone()
+            (indent.clone(), indent_width)
         };
-        lines.push(Line::from(vec![Span::styled(lead, style), Span::raw(row)]));
+        rows.push(Row {
+            line: Line::from(vec![Span::styled(lead, style), Span::raw(row)]),
+            soft,
+            indent: indent_of_row,
+        });
     }
 }
 
@@ -52,7 +71,11 @@ impl App {
             return Ok(());
         }
         let width = terminal.size()?.width as usize;
-        let lines = self.entry_lines(&self.entries[self.flushed..end], width);
+        let lines: Vec<Line<'static>> = self
+            .entry_rows(&self.entries[self.flushed..end], width)
+            .into_iter()
+            .map(|row| row.line)
+            .collect();
         self.flushed = end;
         for chunk in lines.chunks(FLUSH_ROWS) {
             terminal.insert_before(chunk.len() as u16, |buf| {
@@ -91,8 +114,9 @@ impl App {
         }
         self.transcript_lines(width)
             .iter()
-            .map(|line| {
-                line.spans
+            .map(|row| {
+                row.line
+                    .spans
                     .iter()
                     .map(|span| span.content.as_ref())
                     .collect()
@@ -102,68 +126,75 @@ impl App {
 
     pub(super) fn render_transcript(&self, frame: &mut Frame, area: Rect) {
         let width = area.width as usize;
-        let lines = self.transcript_lines(width);
+        let rows = self.transcript_lines(width);
         let visible = area.height as usize;
-        let max_scroll = lines.len().saturating_sub(visible);
+        let max_scroll = rows.len().saturating_sub(visible);
+        let end = rows.len() - self.scroll.min(max_scroll);
+        let start = end.saturating_sub(visible);
         self.view.set(View {
+            x: area.x,
+            y: area.y,
             width,
             height: visible,
             max_scroll,
+            top: start,
         });
-        let end = lines.len() - self.scroll.min(max_scroll);
-        let start = end.saturating_sub(visible);
-        frame.render_widget(Paragraph::new(lines[start..end].to_vec()), area);
+        let lines: Vec<Line<'static>> = rows[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, row)| self.highlighted(row.line.clone(), start + offset))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), area);
     }
 
-    pub(super) fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
-        self.entry_lines(&self.entries[self.flushed..], width)
+    pub(super) fn transcript_lines(&self, width: usize) -> Vec<Row> {
+        self.entry_rows(&self.entries[self.flushed..], width)
     }
 
-    pub(super) fn entry_lines(&self, entries: &[Entry], width: usize) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
+    pub(super) fn entry_rows(&self, entries: &[Entry], width: usize) -> Vec<Row> {
+        let mut rows = Vec::new();
         for entry in entries {
             if matches!(entry.kind, Kind::User | Kind::Assistant | Kind::Streaming)
-                && !lines.is_empty()
+                && !rows.is_empty()
             {
-                lines.push(Line::default());
+                rows.push(Row::hard(Line::default()));
             }
             match &entry.kind {
-                Kind::User => push_user(&mut lines, &entry.text, width),
-                Kind::Assistant => push_assistant(&mut lines, &entry.text, width),
+                Kind::User => push_user(&mut rows, &entry.text, width),
+                Kind::Assistant => push_assistant(&mut rows, &entry.text, width),
                 Kind::Streaming => {
-                    push_assistant(&mut lines, &format!("{}▌", entry.text), width);
+                    push_assistant(&mut rows, &format!("{}▌", entry.text), width);
                 }
-                Kind::Error => push_text(
-                    &mut lines,
-                    "Error: ",
-                    &entry.text,
-                    width,
-                    Style::new().red(),
-                ),
-                Kind::Info => push_text(&mut lines, "· ", &entry.text, width, Style::new().dim()),
+                Kind::Error => {
+                    push_text(&mut rows, "Error: ", &entry.text, width, Style::new().red())
+                }
+                Kind::Info => push_text(&mut rows, "· ", &entry.text, width, Style::new().dim()),
                 Kind::Tool { output } => {
                     push_text(
-                        &mut lines,
+                        &mut rows,
                         "▸ ",
                         &entry.text,
                         width,
                         Style::new().yellow().bold(),
                     );
                     if let Some(output) = output {
-                        let rows: Vec<&str> = output.lines().collect();
+                        let output_rows: Vec<&str> = output.lines().collect();
                         let shown = if self.expand {
-                            rows.len()
+                            output_rows.len()
                         } else {
-                            rows.len().min(PREVIEW_LINES)
+                            output_rows.len().min(PREVIEW_LINES)
                         };
-                        for row in &rows[..shown] {
-                            push_text(&mut lines, "  ", row, width, Style::new().dim());
+                        for row in &output_rows[..shown] {
+                            push_text(&mut rows, "  ", row, width, Style::new().dim());
                         }
-                        if shown < rows.len() {
+                        if shown < output_rows.len() {
                             push_text(
-                                &mut lines,
+                                &mut rows,
                                 "  ",
-                                &format!("… +{} líneas (Ctrl+O expande)", rows.len() - shown),
+                                &format!(
+                                    "… +{} líneas (Ctrl+O expande)",
+                                    output_rows.len() - shown
+                                ),
                                 width,
                                 Style::new().dim().italic(),
                             );
@@ -171,8 +202,8 @@ impl App {
                     }
                 }
             }
-            lines.push(Line::default());
+            rows.push(Row::hard(Line::default()));
         }
-        lines
+        rows
     }
 }
