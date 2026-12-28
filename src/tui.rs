@@ -52,6 +52,8 @@ Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
   /resume [número]  lista las conversaciones guardadas o retoma una
   /memory [list|add <texto>|del <número>]  recuerdos sobre ti, en cada turno
+  /memory suggest                  propone recuerdos desde esta conversación
+  /memory accept <números>         guarda las sugerencias que elijas
   /compact          resume la conversación para liberar contexto
   /model [proveedor] [modelo]  lista los modelos o cambia de modelo
   /provider         añade un proveedor (se guarda en providers.json)
@@ -84,6 +86,7 @@ enum Request {
     New,
     Resume(String),
     Memory(String),
+    MemorySuggest,
     Compact,
     Model(String),
     SetSkills(Scope),
@@ -329,6 +332,16 @@ fn spawn_worker(
                         .send(UiMsg::Model(agent.model().to_string()))
                         .is_err()
                     {
+                        break;
+                    }
+                }
+                Request::MemorySuggest => {
+                    let result = agent.memory_suggest();
+                    let done = UiMsg::Done {
+                        outcome: outcome_of(result),
+                        budget: agent.budget(),
+                    };
+                    if events.send(done).is_err() {
                         break;
                     }
                 }
@@ -950,6 +963,19 @@ impl App {
             }
             Some(Command::Memory(args)) => {
                 let _ = self.requests.send(Request::Memory(args));
+            }
+            Some(Command::MemorySuggest) => {
+                if self.busy {
+                    self.push(
+                        Kind::Info,
+                        "Espera a que termine el turno para pedir sugerencias.",
+                    );
+                } else {
+                    self.busy = true;
+                    self.cancel.store(false, Ordering::SeqCst);
+                    self.push(Kind::Info, "Buscando recuerdos en la conversación…");
+                    let _ = self.requests.send(Request::MemorySuggest);
+                }
             }
             Some(Command::Unknown(other)) => self.push(
                 Kind::Error,

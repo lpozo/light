@@ -222,6 +222,14 @@ fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
                     println!("{}\n", agent.memory_command(&args));
                     continue;
                 }
+                Some(Command::MemorySuggest) => {
+                    println!("Buscando recuerdos en la conversación…");
+                    match agent.memory_suggest() {
+                        Ok(text) => println!("{text}\n"),
+                        Err(err) => eprintln!("Error: {err}\n"),
+                    }
+                    continue;
+                }
                 Some(Command::Unknown(other)) => {
                     eprintln!("Comando desconocido: {other}. Prueba /help.\n");
                     continue;
