@@ -214,8 +214,20 @@ impl Client {
         ids.sort();
         Ok(ids)
     }
+}
 
-    pub fn chat(
+pub trait ChatModel {
+    fn chat(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        cancel: &AtomicBool,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Reply, Box<dyn Error>>;
+}
+
+impl ChatModel for Client {
+    fn chat(
         &self,
         messages: &[Value],
         tools: &[Value],
