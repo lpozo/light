@@ -57,7 +57,7 @@ Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.con
 
 ### Interfaz
 
-La TUI tiene la transcripción (arriba), el compositor de mensajes, una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo) y una línea de atajos (abajo).
+La TUI tiene la transcripción (arriba), el compositor de mensajes y una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo). Debajo de la barra, una línea solo aparece cuando hay algo que mostrar: tu posición al desplazarte o la búsqueda en curso. Los atajos se listan con `/help`.
 
 Con `LIGHT_TUI=inline` la TUI no ocupa la pantalla: se dibuja al pie, los mensajes terminados se escriben en el historial del terminal (con su scroll y su búsqueda nativos) y no hay scroll interno, búsqueda ni captura del ratón. Ctrl+L, `/clear` y `/new` limpian solo lo visible.
 

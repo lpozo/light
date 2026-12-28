@@ -35,11 +35,18 @@ const FLUSH_ROWS: usize = 256;
 const MAX_COMPOSER_ROWS: usize = 6;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const HELP: &str = "Atajos:
-  Enter enviar · Alt+Enter o Ctrl+J nueva línea
-  ↑/↓ historial (con una sola línea) · PgUp/PgDn o rueda desplazar
-  Ctrl+Home inicio · Ctrl+End volver al final · Ctrl+F buscar
-  Esc cancela el turno en curso · Ctrl+O expandir o contraer salidas
-  Ctrl+L limpiar pantalla · Ctrl+C salir
+  Enter                enviar el mensaje
+  Alt+Enter o Ctrl+J   nueva línea
+  ↑ / ↓                historial (con una sola línea)
+  PgUp / PgDn          desplazar media pantalla (fullscreen)
+  rueda del ratón      desplazar (fullscreen)
+  Ctrl+Home            ir al principio de la transcripción (fullscreen)
+  Ctrl+End             volver al final y seguir la salida (fullscreen)
+  Ctrl+F               buscar en la transcripción (fullscreen)
+  Esc                  cancela el turno en curso
+  Ctrl+O               expandir o contraer salidas de herramientas
+  Ctrl+L               limpiar la pantalla
+  Ctrl+C               salir
 Comandos:
   /new              conversación nueva: sesión nueva, presupuesto a cero
   /compact          resume la conversación para liberar contexto
@@ -691,10 +698,7 @@ impl App {
         } else {
             format!("{}/{}", search.current + 1, search.matches.len())
         };
-        format!(
-            " Buscar: {}▏ · {position} · Enter o ↑ anterior · ↓ siguiente · Esc cerrar",
-            search.query
-        )
+        format!(" Buscar: {}▏ · {position}", search.query)
     }
 
     fn on_key(&mut self, key: KeyEvent) {
@@ -944,17 +948,9 @@ impl App {
         let hint_line = if self.search.is_some() {
             Paragraph::new(self.search_hint()).style(Style::new().cyan().bold())
         } else if up > 0 {
-            Paragraph::new(format!(
-                " ↑ {up} líneas arriba · Ctrl+End vuelve al final · Ctrl+Home inicio"
-            ))
-            .style(Style::new().yellow().bold())
+            Paragraph::new(format!(" ↑ {up} líneas arriba")).style(Style::new().yellow().bold())
         } else {
-            let keys = if self.inline {
-                " Enter enviar · Alt+Enter nueva línea · ↑↓ historial · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir"
-            } else {
-                " Enter enviar · Alt+Enter nueva línea · ↑↓ historial · PgUp/PgDn desplazar · Ctrl+F buscar · Esc cancelar · Ctrl+O herramientas · /help · Ctrl+C salir"
-            };
-            Paragraph::new(keys).style(Style::new().dim())
+            Paragraph::new("")
         };
         frame.render_widget(hint_line, hints);
         if let Some(picker) = &self.picker {
@@ -1728,7 +1724,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(screen.contains("líneas arriba"));
-        assert!(screen.contains("Ctrl+End"));
+        assert!(!screen.contains("Ctrl+End"));
     }
 
     #[test]
@@ -1850,7 +1846,18 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(screen.contains("light · test"));
-        assert!(screen.contains("Enter enviar"));
+        assert!(!screen.contains("Enter enviar"));
         assert!(screen.contains("hola"));
+    }
+
+    #[test]
+    fn the_shortcuts_are_listed_by_help() {
+        let (mut app, _requests, _events) = app();
+        type_text(&mut app, "/help");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let help = &app.entries.last().unwrap().text;
+        assert!(help.contains("Ctrl+End"));
+        assert!(help.contains("Ctrl+F"));
+        assert!(help.contains("/exit"));
     }
 }
