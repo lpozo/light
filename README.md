@@ -59,6 +59,8 @@ Al arrancar usa el último proveedor y modelo que elegiste, guardados en `~/.con
 
 La TUI tiene la transcripción (arriba), el compositor de mensajes y una barra de estado (modelo, tiempo, coste, uso de contexto, servidores MCP y un indicador de trabajo). Debajo de la barra, una línea solo aparece cuando hay algo que mostrar: tu posición al desplazarte o la búsqueda en curso. Los atajos se listan con `/help`.
 
+Al arrancar, la transcripción empieza con una cabecera: la marca de light, la versión, el modelo, la carpeta de trabajo y la ayuda. Ctrl+L y `/clear` la borran junto con el resto de la pantalla.
+
 Con `LIGHT_TUI=inline` la TUI no ocupa la pantalla: se dibuja al pie, los mensajes terminados se escriben en el historial del terminal (con su scroll y su búsqueda nativos) y no hay scroll interno, búsqueda ni captura del ratón. Ctrl+L, `/clear` y `/new` limpian solo lo visible.
 
 Atajos (en modo `fullscreen`; en `inline` solo funcionan Enter, Alt+Enter, ↑↓, Esc, Ctrl+O, Ctrl+L y Ctrl+C):

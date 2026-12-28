@@ -26,6 +26,22 @@ pub(super) fn push_user(rows: &mut Vec<Row>, text: &str, width: usize) {
     }
 }
 
+pub(super) fn push_banner(rows: &mut Vec<Row>, info: &str) {
+    let info: Vec<&str> = info.lines().collect();
+    for (index, mark) in banner::MARK.iter().enumerate() {
+        let text = info.get(index).copied().unwrap_or("");
+        let style = if index == 0 {
+            Style::new().bold()
+        } else {
+            Style::new().dim()
+        };
+        rows.push(Row::hard(Line::from(vec![
+            Span::styled(mark.to_string(), Style::new().yellow()),
+            Span::styled(text.to_string(), style),
+        ])));
+    }
+}
+
 pub(super) fn push_assistant(rows: &mut Vec<Row>, text: &str, width: usize) {
     rows.extend(markdown::render(text, width).into_iter().map(Row::hard));
 }
@@ -160,6 +176,7 @@ impl App {
                 rows.push(Row::hard(Line::default()));
             }
             match &entry.kind {
+                Kind::Banner => push_banner(&mut rows, &entry.text),
                 Kind::User => push_user(&mut rows, &entry.text, width),
                 Kind::Assistant => push_assistant(&mut rows, &entry.text, width),
                 Kind::Streaming => {

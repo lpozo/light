@@ -1,4 +1,5 @@
 mod agent;
+mod banner;
 mod budget;
 mod client;
 mod commands;
@@ -119,10 +120,13 @@ fn print_message(message: conversation::Message) {
 }
 
 fn run_plain(mut agent: Agent, info: tui::Info) -> Result<(), Box<dyn Error>> {
-    println!(
-        "light · modelo: {} · sesión: {}",
-        info.model, info.session_dir
-    );
+    let dir = env::current_dir()
+        .map(|dir| dir.display().to_string())
+        .unwrap_or_default();
+    for line in banner::plain(&banner::info(&info.model, info.has_providers, &dir)) {
+        println!("{line}");
+    }
+    println!("sesión: {}\n", info.session_dir);
     if !info.has_providers {
         println!(
             "Sin proveedores configurados. Añádelos desde la TUI (/provider) o edita {}.",
