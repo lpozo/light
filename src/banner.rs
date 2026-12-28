@@ -1,8 +1,15 @@
 use std::env;
 
-pub const MARK: [&str; 5] = ["  ▄▄▄  ", " █   █ ", " █   █ ", "  ▀█▀  ", "  ▄█▄  "];
+pub const MARK: [&str; 6] = [
+    "  ╲  │  ╱   ",
+    "    ▄▄▄     ",
+    "   █   █    ",
+    "─  █   █  ─ ",
+    "    ▀█▀     ",
+    "    ▄█▄     ",
+];
 
-const BLANK_MARK: &str = "       ";
+const BLANK_MARK: &str = "            ";
 
 pub fn info(model: &str, has_providers: bool, dir: &str) -> Vec<String> {
     let model_line = if has_providers {
@@ -65,6 +72,14 @@ mod tests {
             "/Users/anabel"
         );
         assert_eq!(shorten_home("/tmp", None), "/tmp");
+    }
+
+    #[test]
+    fn every_mark_row_has_the_same_width() {
+        assert!(
+            MARK.iter()
+                .all(|row| row.chars().count() == BLANK_MARK.len())
+        );
     }
 
     #[test]
