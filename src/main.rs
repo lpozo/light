@@ -5,17 +5,24 @@ mod commands;
 mod context;
 mod conversation;
 mod ctx;
+mod error;
+mod journal;
 mod markdown;
 mod mcp;
 mod memory;
 mod models;
+mod paths;
 mod provider_form;
 mod providers;
 mod session;
 mod skills;
+mod text;
 mod tools;
 mod tui;
 mod ui;
+
+#[cfg(test)]
+mod testing;
 
 use agent::Agent;
 use commands::Command;

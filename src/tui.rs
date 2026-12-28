@@ -2,6 +2,7 @@ use crate::agent::Agent;
 use crate::budget::Budget;
 use crate::commands::{self, Command};
 use crate::conversation::Message;
+use crate::error::Cancelled;
 use crate::markdown;
 use crate::models::{Catalog, Choice};
 use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
@@ -257,7 +258,7 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
 fn outcome_of(result: Result<String, Box<dyn Error>>) -> Outcome {
     match result {
         Ok(text) => Outcome::Text(text),
-        Err(err) if err.is::<crate::agent::Cancelled>() => Outcome::Cancelled,
+        Err(err) if err.is::<Cancelled>() => Outcome::Cancelled,
         Err(err) => Outcome::Failed(err.to_string()),
     }
 }
