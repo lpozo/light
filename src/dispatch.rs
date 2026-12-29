@@ -511,4 +511,105 @@ mod tests {
             Input::Act(Action::Turn { ref message, .. }) if message == "hello"
         ));
     }
+
+    #[test]
+    fn an_unknown_skill_is_a_notice_not_a_turn() {
+        let reply = match route("/skill nope", &[], &BTreeSet::new()) {
+            Input::Notice(reply) => reply,
+            Input::Act(_) => panic!("expected a notice"),
+        };
+        assert!(text(reply).contains("No skill \"nope\""));
+    }
+
+    #[test]
+    fn exit_quits_and_help_lists_the_commands() {
+        let dir = temp_dir("dispatch-exit");
+        let mut agent = agent(&dir);
+        assert!(matches!(
+            command_reply(&mut agent, Command::Exit, &mut PlainUi),
+            Reply::Quit
+        ));
+        assert_eq!(
+            text(command_reply(&mut agent, Command::Help, &mut PlainUi)),
+            commands::help_text()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_and_new_report_the_result() {
+        let dir = temp_dir("dispatch-clear");
+        let mut agent = agent(&dir);
+        assert_eq!(
+            text(command_reply(&mut agent, Command::Clear, &mut PlainUi)),
+            "Conversation cleared."
+        );
+        assert!(matches!(
+            command_reply(&mut agent, Command::New, &mut PlainUi),
+            Reply::Started(_)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_lists_the_catalog_or_says_there_are_no_providers() {
+        let dir = temp_dir("dispatch-models");
+        let mut agent = agent(&dir);
+        assert!(matches!(
+            command_reply(&mut agent, Command::Model(String::new()), &mut PlainUi),
+            Reply::Catalog(_)
+        ));
+        let mut empty = Agent::new(
+            Client::for_tests_with(Vec::new()),
+            Session::create().unwrap(),
+            true,
+            1000,
+            Mcp::default(),
+            Vec::new(),
+        );
+        assert_eq!(
+            text(command_reply(
+                &mut empty,
+                Command::Model(String::new()),
+                &mut PlainUi
+            )),
+            providers::NO_PROVIDERS
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unknown_command_points_to_help() {
+        let dir = temp_dir("dispatch-unknown");
+        let mut agent = agent(&dir);
+        let reply = command_reply(
+            &mut agent,
+            Command::Unknown("/nope".to_string()),
+            &mut PlainUi,
+        );
+        assert!(text(reply).contains("Unknown command: /nope. Try /help."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn actions_change_the_skills_the_model_sees_and_the_selected_model() {
+        let dir = temp_dir("dispatch-actions");
+        let mut agent = agent(&dir);
+        let skills = BTreeSet::from(["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            text(run(&mut agent, Action::Skills(skills), &mut PlainUi)),
+            "Skills active for the model: 2."
+        );
+        assert_eq!(agent.skills_enabled().len(), 2);
+        let selected = run(
+            &mut agent,
+            Action::SelectModel {
+                provider: "ollama".to_string(),
+                model: "m2".to_string(),
+            },
+            &mut PlainUi,
+        );
+        assert_eq!(text(selected), "Model: m2 (ollama).");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
