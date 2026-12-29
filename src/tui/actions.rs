@@ -52,46 +52,19 @@ impl App {
                 self.clear_screen();
                 self.send(Action::Command(Command::New));
             }
-            Command::Resume(reference) => {
-                if self.busy {
-                    self.push(
-                        Kind::Info,
-                        "Wait for the turn to finish before resuming a conversation.",
-                    );
-                } else {
-                    self.send(Action::Command(Command::Resume(reference)));
-                }
-            }
+            Command::Resume(reference) => self.send(Action::Command(Command::Resume(reference))),
             Command::Compact => {
                 self.start_work("Summarizing the conversation…", Command::Compact);
             }
-            Command::Provider => {
-                if self.busy {
-                    self.push(
-                        Kind::Info,
-                        "Wait for the turn to finish before adding a provider.",
-                    );
-                } else {
-                    self.provider_form = Some(self.open_provider_form());
-                }
-            }
+            Command::Provider => self.provider_form = Some(self.open_provider_form()),
             Command::Help => self.push(
                 Kind::Info,
                 format!("{SHORTCUTS}\n{}", commands::help_text()),
             ),
-            Command::MemorySuggest => {
-                if self.busy {
-                    self.push(
-                        Kind::Info,
-                        "Wait for the turn to finish before requesting suggestions.",
-                    );
-                } else {
-                    self.start_work(
-                        "Looking for memories in the conversation…",
-                        Command::MemorySuggest,
-                    );
-                }
-            }
+            Command::MemorySuggest => self.start_work(
+                "Looking for memories in the conversation…",
+                Command::MemorySuggest,
+            ),
             other => self.send(Action::Command(other)),
         }
     }
