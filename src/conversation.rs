@@ -332,12 +332,18 @@ mod tests {
     fn list_puts_the_newest_conversation_first_with_its_first_message() {
         let dir = temp_dir("list");
         append(&dir, "c1", &[user("first")]).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        append(&dir, "c2", &[user("second   con  espacios")]).unwrap();
+        let older = SystemTime::now() - std::time::Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(dir.join("c1.jsonl"))
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+        append(&dir, "c2", &[user("second   with   spaces")]).unwrap();
         let listed = list(&dir).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, "c2");
-        assert_eq!(listed[0].preview, "second con espacios");
+        assert_eq!(listed[0].preview, "second with spaces");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
