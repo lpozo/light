@@ -283,9 +283,7 @@ fn truncate(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::thread;
+    use crate::testing::serve_once;
 
     static NO_CANCEL: AtomicBool = AtomicBool::new(false);
 
@@ -297,40 +295,9 @@ mod tests {
             .unwrap()
     }
 
-    fn serve(
-        status: &str,
-        content_type: &str,
-        body: &str,
-        extra_headers: &str,
-    ) -> (String, std::sync::mpsc::Receiver<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let status = status.to_string();
-        let content_type = content_type.to_string();
-        let body = body.to_string();
-        let extra_headers = extra_headers.to_string();
-        let (tx, rx) = std::sync::mpsc::channel();
-        thread::spawn(move || {
-            let (mut stream, _) = match listener.accept() {
-                Ok(connection) => connection,
-                Err(_) => return,
-            };
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes());
-            let _ = tx.send(request);
-        });
-        (format!("http://{addr}/test"), rx)
-    }
-
     #[test]
     fn search_formats_results_and_sends_the_token_and_query() {
-        let (url, seen) = serve(
+        let (url, seen) = serve_once(
             "200 OK",
             "application/json",
             r#"{"web":{"results":[{"title":"Rust","url":"https://rust-lang.org","description":"A language"},{"title":"Other","url":"https://example.org"}]}}"#,
@@ -352,7 +319,7 @@ mod tests {
 
     #[test]
     fn search_reports_api_errors() {
-        let (url, _seen) = serve(
+        let (url, _seen) = serve_once(
             "403 Forbidden",
             "application/json",
             r#"{"error":{"code":"API_KEY_EXPIRED","detail":"The key has expired"}}"#,
@@ -368,7 +335,7 @@ mod tests {
 
     #[test]
     fn fetch_converts_html_to_plain_text() {
-        let (url, _seen) = serve(
+        let (url, _seen) = serve_once(
             "200 OK",
             "text/html; charset=utf-8",
             "<html><head><title>Demo</title><style>body{color:red}</style></head><body><h1>Heading</h1><script>alert(1)</script><p>Visible text</p></body></html>",
@@ -386,7 +353,7 @@ mod tests {
     #[test]
     fn fetch_truncates_long_pages() {
         let body = "word ".repeat(4000);
-        let (url, _seen) = serve("200 OK", "text/plain", &body, "");
+        let (url, _seen) = serve_once("200 OK", "text/plain", &body, "");
         let client = test_client();
         let out = fetch_with(&client, &url);
         assert!(out.ends_with("[truncated]"));
@@ -395,7 +362,7 @@ mod tests {
 
     #[test]
     fn fetch_refuses_redirects_to_local_urls() {
-        let (url, _seen) = serve(
+        let (url, _seen) = serve_once(
             "302 Found",
             "text/plain",
             "",
@@ -407,7 +374,7 @@ mod tests {
 
     #[test]
     fn fetch_rejects_binary_content_types() {
-        let (url, _seen) = serve("200 OK", "application/pdf", "%PDF-1.4", "");
+        let (url, _seen) = serve_once("200 OK", "application/pdf", "%PDF-1.4", "");
         let out = fetch_with(&test_client(), &url);
         assert_eq!(out, "Error: unsupported content type: application/pdf");
     }
