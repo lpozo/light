@@ -65,7 +65,7 @@ cargo test             # unit tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 cargo deny check         # advisories, licenses, bans, sources (deny.toml)
-cargo llvm-cov --summary-only --fail-under-lines 85   # line coverage gate (needs cargo-llvm-cov)
+cargo llvm-cov --summary-only --fail-under-lines 90   # line coverage gate (needs cargo-llvm-cov)
 ```
 
 Environment variables:

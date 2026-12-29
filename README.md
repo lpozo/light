@@ -273,12 +273,12 @@ git config core.hooksPath .githooks
 
 The hook does not run the tests; run `cargo test` before committing.
 
-Line coverage (about 88% at the moment) needs `cargo-llvm-cov` and the `llvm-tools-preview` component. The check fails below 85%:
+Line coverage (about 90% at the moment) needs `cargo-llvm-cov` and the `llvm-tools-preview` component. The check fails below 90%:
 
 ```sh
 cargo install cargo-llvm-cov --locked
 rustup component add llvm-tools-preview
-cargo llvm-cov --summary-only --fail-under-lines 85
+cargo llvm-cov --summary-only --fail-under-lines 90
 ```
 
 The integration tests in `tests/` run the binary in `--plain` mode against a local stand-in for the API. They use a temporary `HOME`, so they never read or write your configuration.
