@@ -1,5 +1,11 @@
 use super::*;
+use crate::agent::Agent;
+use crate::budget::Budget;
+use crate::client::Client;
+use crate::conversation::Message;
+use crate::mcp::Mcp;
 use crate::models::ProviderModels;
+use crate::session::Session;
 use ratatui::crossterm::event::MouseEvent;
 use std::env;
 use std::fs;
@@ -716,4 +722,303 @@ fn typing_a_slash_lists_the_matching_commands_above_the_composer() {
     let screen = rendered(&app);
     assert!(screen.contains(" comandos "), "{screen}");
     assert!(screen.contains("/model"), "{screen}");
+}
+
+fn finished(reply: Reply) -> UiMsg {
+    UiMsg::Finished {
+        reply,
+        budget: Budget::default(),
+        model: None,
+        mcp_servers: 0,
+        mcp_tools: 0,
+    }
+}
+
+fn last_entry(app: &App) -> (&Kind, &str) {
+    let entry = app.entries.last().unwrap();
+    (&entry.kind, entry.text.as_str())
+}
+
+#[test]
+fn streamed_text_is_one_entry_that_becomes_an_assistant_message() {
+    let (mut app, _requests, events) = app();
+    app.busy = true;
+    events.send(UiMsg::TextDelta("Hel".to_string())).unwrap();
+    events.send(UiMsg::TextDelta("lo".to_string())).unwrap();
+    app.drain_events();
+    assert!(matches!(last_entry(&app), (Kind::Streaming, "Hello")));
+
+    events
+        .send(finished(Reply::Text("Hello".to_string())))
+        .unwrap();
+    app.drain_events();
+    assert!(matches!(last_entry(&app), (Kind::Assistant, "Hello")));
+    assert!(!app.busy);
+}
+
+#[test]
+fn a_reply_without_streamed_text_is_an_assistant_message() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(finished(Reply::Text("done".to_string())))
+        .unwrap();
+    app.drain_events();
+    assert!(matches!(last_entry(&app), (Kind::Assistant, "done")));
+}
+
+#[test]
+fn reasoning_is_kept_apart_from_the_answer() {
+    let (mut app, _requests, events) = app();
+    events.send(UiMsg::ReasoningDelta("a".to_string())).unwrap();
+    events.send(UiMsg::ReasoningDelta("b".to_string())).unwrap();
+    events.send(UiMsg::TextDelta("c".to_string())).unwrap();
+    app.drain_events();
+    let kinds: Vec<(&Kind, &str)> = app
+        .entries
+        .iter()
+        .rev()
+        .take(2)
+        .map(|e| (&e.kind, e.text.as_str()))
+        .collect();
+    assert!(matches!(kinds[0], (Kind::Streaming, "c")));
+    assert!(matches!(kinds[1], (Kind::Thinking, "ab")));
+}
+
+#[test]
+fn tool_calls_take_their_output_as_it_arrives() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(UiMsg::ToolCall("bash: ls".to_string()))
+        .unwrap();
+    events
+        .send(UiMsg::ToolOutput("main.rs".to_string()))
+        .unwrap();
+    app.drain_events();
+    match app.entries.last().unwrap() {
+        Entry {
+            kind: Kind::Tool {
+                output: Some(output),
+            },
+            text,
+        } => assert_eq!((text.as_str(), output.as_str()), ("bash: ls", "main.rs")),
+        _ => panic!("expected a tool entry with its output"),
+    }
+}
+
+#[test]
+fn a_finished_turn_updates_the_model_and_the_mcp_counts() {
+    let (mut app, _requests, events) = app();
+    app.busy = true;
+    events
+        .send(UiMsg::Finished {
+            reply: Reply::Info("ok".to_string()),
+            budget: Budget::default(),
+            model: Some("picked".to_string()),
+            mcp_servers: 2,
+            mcp_tools: 5,
+        })
+        .unwrap();
+    app.drain_events();
+    assert_eq!(app.info.model, "picked");
+    assert_eq!((app.info.mcp_servers, app.info.mcp_tools), (2, 5));
+    assert!(!app.busy);
+}
+
+#[test]
+fn replies_are_shown_with_their_kind() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(finished(Reply::Error("boom".to_string())))
+        .unwrap();
+    app.drain_events();
+    assert!(matches!(last_entry(&app), (Kind::Error, "boom")));
+
+    events.send(finished(Reply::Cancelled)).unwrap();
+    app.drain_events();
+    assert!(matches!(last_entry(&app), (Kind::Info, "Turn cancelled.")));
+
+    events
+        .send(finished(Reply::Started("/tmp/session".to_string())))
+        .unwrap();
+    app.drain_events();
+    assert!(matches!(
+        last_entry(&app),
+        (Kind::Info, "New conversation · session: /tmp/session")
+    ));
+}
+
+#[test]
+fn a_catalog_with_no_usable_model_says_so_and_opens_no_picker() {
+    let (mut app, _requests, events) = app();
+    let catalog = Catalog {
+        providers: vec![ProviderModels {
+            name: "x".to_string(),
+            models: Err("down".to_string()),
+        }],
+        active: Choice {
+            provider: "x".to_string(),
+            model: "m".to_string(),
+        },
+    };
+    events.send(finished(Reply::Catalog(catalog))).unwrap();
+    app.drain_events();
+    assert!(app.picker.is_none());
+    let texts: Vec<&str> = app.entries.iter().map(|e| e.text.as_str()).collect();
+    assert!(texts.contains(&"x unavailable: down"));
+    assert!(matches!(
+        last_entry(&app),
+        (Kind::Error, "No models available.")
+    ));
+}
+
+#[test]
+fn a_catalog_with_models_opens_the_picker() {
+    let (mut app, _requests, events) = app();
+    events
+        .send(finished(Reply::Catalog(models_catalog())))
+        .unwrap();
+    app.drain_events();
+    assert!(app.picker.is_some());
+}
+
+#[test]
+fn resuming_replays_the_saved_messages_and_remembers_the_user_ones() {
+    let (mut app, _requests, events) = app();
+    app.push(Kind::Info, "before");
+    events
+        .send(finished(Reply::Resumed(vec![
+            Message::User("question".to_string()),
+            Message::Assistant("answer".to_string()),
+            Message::Tool {
+                label: "bash: ls".to_string(),
+                output: "out".to_string(),
+            },
+        ])))
+        .unwrap();
+    app.drain_events();
+    let texts: Vec<&str> = app.entries.iter().map(|e| e.text.as_str()).collect();
+    assert!(!texts.contains(&"before"));
+    assert!(matches!(
+        last_entry(&app),
+        (Kind::Info, "Conversation resumed.")
+    ));
+    assert_eq!(app.history, ["question"]);
+}
+
+#[test]
+fn quit_closes_the_app() {
+    let (mut app, _requests, events) = app();
+    events.send(finished(Reply::Quit)).unwrap();
+    app.drain_events();
+    assert!(app.should_quit);
+}
+
+#[test]
+fn ctrl_c_quits_from_anywhere() {
+    let (mut app, _requests, _events) = app();
+    press(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(app.should_quit);
+}
+
+#[test]
+fn shift_enter_adds_a_newline_without_sending() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "a");
+    press(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut app, "b");
+    assert_eq!(app.composer_text(), "a\nb");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn ctrl_o_and_ctrl_t_toggle_the_tool_and_reasoning_views() {
+    let (mut app, _requests, _events) = app();
+    let expand = app.expand;
+    let thinking = app.thinking;
+    press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+    press(&mut app, KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert_eq!((app.expand, app.thinking), (!expand, !thinking));
+}
+
+#[test]
+fn ctrl_f_opens_search_and_ctrl_l_clears_the_screen() {
+    let (mut app, _requests, _events) = app();
+    app.push(Kind::Info, "earlier output");
+    press(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+    assert!(app.entries.iter().all(|e| e.text != "earlier output"));
+    press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    assert!(app.search.is_some());
+}
+
+#[test]
+fn the_composer_moves_and_deletes_around_the_cursor() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "abc");
+    press(&mut app, KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(app.cursor, 2);
+    press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Delete, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "bc");
+    press(&mut app, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "c");
+    press(&mut app, KeyCode::End, KeyModifiers::NONE);
+    assert_eq!(app.cursor, 1);
+}
+
+#[test]
+fn escape_during_an_approval_denies_it_and_cancels_the_turn() {
+    let (mut app, _requests, events) = app();
+    app.busy = true;
+    let (reply, answer) = mpsc::channel();
+    events
+        .send(UiMsg::Approval {
+            label: "rm file".to_string(),
+            reply,
+        })
+        .unwrap();
+    app.drain_events();
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(!answer.recv().unwrap());
+    assert!(app.approval.is_none());
+    assert!(app.cancelling);
+    assert!(app.cancel.load(Ordering::SeqCst));
+}
+
+#[test]
+fn the_worker_runs_each_request_and_reports_when_it_finishes() {
+    let (requests_tx, requests_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+    let agent = Agent::new(
+        Client::for_tests(),
+        Session::create().unwrap(),
+        true,
+        1000,
+        Mcp::default(),
+        Vec::new(),
+    );
+    let worker = spawn_worker(agent, requests_rx, events_tx);
+    requests_tx.send(Action::Command(Command::Help)).unwrap();
+    match events_rx.recv() {
+        Ok(UiMsg::Finished {
+            reply: Reply::Info(text),
+            model,
+            ..
+        }) => {
+            assert!(text.contains("/help"));
+            assert_eq!(model.as_deref(), Some("qwen3.5:latest"));
+        }
+        _ => panic!("expected a finished message"),
+    }
+    drop(requests_tx);
+    worker.join().unwrap();
+}
+
+#[test]
+fn finishing_cancels_the_running_turn_and_waits_for_the_worker() {
+    let (app, _requests, _events) = app();
+    let cancel = AtomicBool::new(false);
+    let worker = thread::spawn(|| {});
+    finish(app, &cancel, worker);
+    assert!(cancel.load(Ordering::SeqCst));
 }
