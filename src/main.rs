@@ -35,11 +35,17 @@ use session::Session;
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::io::{self, Write};
+use std::path::Path;
 use ui::{PlainUi, Reply};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let invoked_as = env::args_os().next().unwrap_or_default();
     let args: Vec<String> = env::args().skip(1).collect();
+    if Path::new(&invoked_as).file_stem() == Some(OsStr::new("ctx")) {
+        std::process::exit(ctx::run(&args));
+    }
     if args.first().map(String::as_str) == Some("ctx") {
         std::process::exit(ctx::run(&args[1..]));
     }

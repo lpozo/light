@@ -21,6 +21,18 @@ pub struct Session {
     dir: PathBuf,
 }
 
+const CTX_BINARY: &str = if cfg!(windows) { "ctx.exe" } else { "ctx" };
+
+#[cfg(unix)]
+fn install_ctx(exe: &Path, target: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(exe, target)
+}
+
+#[cfg(not(unix))]
+fn install_ctx(exe: &Path, target: &Path) -> io::Result<()> {
+    fs::hard_link(exe, target).or_else(|_| fs::copy(exe, target).map(|_| ()))
+}
+
 impl Session {
     pub fn create() -> io::Result<Self> {
         let nanos = SystemTime::now()
@@ -32,20 +44,7 @@ impl Session {
         fs::create_dir_all(&bin)?;
         fs::write(dir.join("ops.jsonl"), "")?;
 
-        let script = bin.join("ctx");
-        let exe = env::current_exe()?;
-        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
-        let target = if cfg!(windows) {
-            format!("\"$(cygpath -u {quoted})\"")
-        } else {
-            quoted
-        };
-        fs::write(&script, format!("#!/bin/sh\nexec {target} ctx \"$@\"\n"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-        }
+        install_ctx(&env::current_exe()?, &bin.join(CTX_BINARY))?;
 
         Ok(Self { dir })
     }
@@ -112,7 +111,7 @@ mod tests {
     fn removes_its_directory_when_dropped() {
         let session = Session::create().unwrap();
         let dir = session.dir().to_path_buf();
-        assert!(dir.join("bin/ctx").exists());
+        assert!(dir.join("bin").join(CTX_BINARY).exists());
         drop(session);
         assert!(!dir.exists());
     }
