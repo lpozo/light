@@ -20,6 +20,15 @@ impl Home {
     }
 
     fn run(&self, providers_json: Option<&str>, input: &str) -> Output {
+        self.run_with_env(providers_json, input, &[])
+    }
+
+    fn run_with_env(
+        &self,
+        providers_json: Option<&str>,
+        input: &str,
+        extra_env: &[(&str, &str)],
+    ) -> Output {
         let providers = self.dir.join("providers.json");
         if let Some(json) = providers_json {
             fs::write(&providers, json).unwrap();
@@ -31,6 +40,7 @@ impl Home {
             .env("LIGHT_PROVIDERS_CONFIG", &providers)
             .env("LIGHT_MCP_CONFIG", self.dir.join("mcp.json"))
             .env("LIGHT_SKILLS_DIRS", self.dir.join("skills"))
+            .envs(extra_env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -156,4 +166,75 @@ fn an_unreachable_provider_is_reported_and_the_session_continues() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success());
     assert!(stderr.contains("Error:"), "{stderr}");
+}
+
+#[test]
+fn a_malformed_providers_file_is_a_startup_error() {
+    let home = Home::new("bad-providers");
+    let output = home.run(Some("{"), "/exit\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr.contains("providers.json"), "{stderr}");
+}
+
+#[test]
+fn a_malformed_mcp_file_is_a_warning_and_the_session_starts() {
+    let home = Home::new("bad-mcp");
+    fs::write(home.dir.join("mcp.json"), "{").unwrap();
+    let (base_url, _bodies) = mock_llm("unused");
+    let output = home.run(Some(&providers_json(&base_url)), "/exit\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success());
+    assert!(stderr.contains("mcp: invalid config"), "{stderr}");
+}
+
+#[test]
+fn an_unknown_tui_mode_is_reported_and_falls_back() {
+    let home = Home::new("bad-tui");
+    let output = home.run_with_env(None, "/exit\n", &[("LIGHT_TUI", "sideways")]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success());
+    assert!(stderr.contains("LIGHT_TUI must be"), "{stderr}");
+}
+
+#[test]
+fn end_of_input_ends_the_session_and_blank_lines_are_skipped() {
+    let home = Home::new("eof");
+    let (base_url, _bodies) = mock_llm("Hello from the mock");
+    let output = home.run(Some(&providers_json(&base_url)), "\n   \nhi\n");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("Hello from the mock"), "{stdout}");
+}
+
+#[test]
+fn compact_and_memory_suggest_announce_their_work() {
+    let home = Home::new("announce");
+    let (base_url, _bodies) = mock_llm("unused");
+    let output = home.run(
+        Some(&providers_json(&base_url)),
+        "/compact\n/memory suggest\n/exit\n",
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("Summarizing the conversation"), "{stdout}");
+    assert!(
+        stdout.contains("Looking for memories in the conversation"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn resume_replays_a_saved_conversation() {
+    let home = Home::new("resume");
+    let (base_url, _bodies) = mock_llm("Hello from the mock");
+    let output = home.run(
+        Some(&providers_json(&base_url)),
+        "hi\n/new\nthere\n/resume 2\n/exit\n",
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("New conversation"), "{stdout}");
+    assert!(stdout.contains("> hi"), "{stdout}");
+    assert!(stdout.contains("Conversation resumed."), "{stdout}");
 }
