@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
 const TOOLS: &[&[&str]] = &[
@@ -27,9 +27,12 @@ fn copy_with(tools: &[&[&str]], text: &str) -> Result<(), String> {
             continue;
         };
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|err| err.to_string())?;
+            match stdin.write_all(text.as_bytes()) {
+                Err(err) if err.kind() != io::ErrorKind::BrokenPipe => {
+                    return Err(err.to_string());
+                }
+                _ => {}
+            }
         }
         let status = child.wait().map_err(|err| err.to_string())?;
         return if status.success() {
