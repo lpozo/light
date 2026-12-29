@@ -344,6 +344,7 @@ fn numbered(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation;
     use crate::mcp::{self, Mcp};
     use crate::memory;
     use crate::session::Session;
@@ -611,5 +612,57 @@ mod tests {
         );
         assert_eq!(text(selected), "Model: m2 (ollama).");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_without_an_argument_lists_the_saved_conversations() {
+        let dir = temp_dir("dispatch-list");
+        let mut agent = agent(&dir);
+        assert!(
+            text(command_reply(
+                &mut agent,
+                Command::Resume(String::new()),
+                &mut PlainUi
+            ))
+            .contains("No saved conversations.")
+        );
+
+        conversation::append(
+            &dir,
+            "c1",
+            &[crate::journal::Event::Add {
+                messages: vec![serde_json::json!({ "role": "user", "content": "first question" })],
+            }],
+        )
+        .unwrap();
+        let listed = text(command_reply(
+            &mut agent,
+            Command::Resume(String::new()),
+            &mut PlainUi,
+        ));
+        assert!(listed.starts_with("Saved conversations"), "{listed}");
+        assert!(listed.contains("first question"), "{listed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_says_when_conversations_are_not_saved() {
+        let mut agent = Agent::new(
+            Client::for_tests(),
+            Session::create().unwrap(),
+            true,
+            1000,
+            Mcp::default(),
+            Vec::new(),
+        );
+        agent.set_store(None);
+        assert_eq!(
+            text(command_reply(
+                &mut agent,
+                Command::Resume(String::new()),
+                &mut PlainUi
+            )),
+            "Conversations are not saved."
+        );
     }
 }
