@@ -18,6 +18,7 @@ light starts small. What the model sees on the first turn is fixed and short:
 | `bash` tool | Available | Always on |
 | Skills | **Off**: their list is not in the prompt | `/skills on`, or `--skills` at startup |
 | MCP servers | **Off**: configured, not launched, no tools offered | `/mcp on`, or `/mcp <url>` |
+| Web tools | **Off**: `websearch` and `webfetch` are not offered | `/web on`, or `--web` at startup |
 
 Optional features cost nothing until you ask for them. A skill that is off adds no tokens to the prompt. An MCP server that has never been turned on is not launched, and none of its tools are sent to the model. `/skills off` and `/mcp off` remove skills and tools from the model's view without restarting light; an MCP process that was already started stays alive until light exits.
 
@@ -29,6 +30,7 @@ cargo run -- --yes              # same, without asking for confirmation for bash
 cargo run -- --plain            # simple REPL, no fullscreen
 cargo run -- --skills           # start with all skills enabled for the model
 cargo run -- --skills=local     # start with only local skills enabled (also: global)
+cargo run -- --web              # start with websearch and webfetch enabled
 ```
 
 ### Providers
@@ -67,6 +69,7 @@ On startup it uses the last provider and model you selected, saved in `~/.config
 | `LIGHT_CTX_LIMIT` | `200000` | Context window size in tokens, for the budget percentage. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Path to the MCP servers config file. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated by `:`. Local ones (`./.agents/skills`) are unchanged. |
+| `LIGHT_WEB_CONFIG` | `~/.config/light/web.json` | Path to the web tools config file. |
 | `LIGHT_TUI` | `fullscreen` | TUI mode: `fullscreen` (alternate screen, with its own scroll) or `inline` (drawn at the bottom, conversation stays in the terminal scrollback). |
 
 ### Interface
@@ -126,6 +129,8 @@ Typing `/` opens the command list and filters it as you type. `Tab` completes th
 - `/mcp off [name...]`: stops offering their tools to the model. With no names disables all. The process stays alive until `light` exits.
 - `/mcp <url> [--token-env VAR]`: adds a remote MCP server (Streamable HTTP) and connects to it. The name comes from the host. If the server requires authentication, pass the environment variable holding the token; the token itself is not saved, only the variable name.
 - `/mcp add <name> <command> [args...]`: saves a server in `mcp.json` as inactive (does not support quotes or environment variables). Enable it afterwards with `/mcp on <name>`.
+- `/web`: shows whether the web tools are active.
+- `/web on` / `/web off`: enables or disables `websearch` and `webfetch` for the model during the session.
 - `/provider`: opens the form to add or replace a provider.
 - `/help`: shows the shortcuts and commands.
 - `/exit` (or `/quit`): exits the program.
@@ -134,7 +139,7 @@ With `--plain` a line-based REPL is used, with the same confirmations and comman
 
 ## How it works
 
-1. Each user message is sent to the model along with the `bash` tool.
+1. Each user message is sent to the model along with the `bash` tool, plus `websearch` and `webfetch` when web tools are enabled.
 2. If the model asks to run a command, `light` shows it and asks for confirmation (dialog in the TUI, `[y/N]` with `--plain`). `ctx ...` commands are approved automatically.
 3. The result (stdout, stderr, and exit code) goes back to the model, which continues until it answers without a tool or reaches 30 steps.
 
@@ -176,6 +181,25 @@ If a local skill and a global skill have the same name, the local one wins.
 - `/skill <name> [task]` loads a specific skill into the message without enabling the list for the rest of the session.
 
 There is no new tool: skills use the same `bash`, so command confirmation still applies.
+
+### Web tools
+
+Web tools are **off by default**, like skills and MCP servers. Enable them with `/web on` or `--web` at startup; `/web off` removes them from the model's view without restarting `light`. When active, they add two tools next to `bash`:
+
+- `websearch`: searches the web with the Brave Search API and returns titles, URLs and snippets (up to 8 results).
+- `webfetch`: fetches an `http` or `https` URL and returns the page as plain text. HTML is converted to readable text; long pages, non-HTML responses and response bytes are capped, and local or metadata addresses are rejected.
+
+`websearch` reads the subscription token from the environment variable named in `~/.config/light/web.json` (or `LIGHT_WEB_CONFIG`), following the same rule as `providers.json`: the key itself is never stored.
+
+```json
+{
+  "search": { "api_key_env": "BRAVE_SEARCH_API_KEY" }
+}
+```
+
+`BRAVE_SEARCH_API_KEY` is the default when no file exists. Export the key in your shell (`export BRAVE_SEARCH_API_KEY=...`) and turn the tools on with `/web on` or `--web`; the command reports if the variable is missing. `webfetch` works without a key.
+
+Both tools take 20 seconds, follow the same confirmation as `bash` (`[y/N]`, skipped with `--yes`), and return `Error: ...` to the model on failure. Because each call sends a query or URL to an external service, keep confirmation on unless you trust the task.
 
 ### Context management
 
@@ -245,5 +269,5 @@ The `mcp.rs` tests need `python3` in the PATH.
 - No sandbox: commands run with the user's permissions. Keep confirmation on.
 - Saved conversations cannot be deleted from within light: remove the files in `~/.local/share/light/conversations/` by hand.
 - Token counting is an approximation.
-- Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP call already sent: that call finishes and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
+- Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP or web tool call already sent: that call finishes (web calls time out after 20s) and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
 - While the model is thinking before its first token, cancellation takes effect as soon as the next chunk arrives.
