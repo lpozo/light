@@ -45,12 +45,14 @@ fn copy_with(tools: &[&[&str]], text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_first_tool_that_exists_is_used() {
         let tools: &[&[&str]] = &[&["light-no-such-clipboard-tool"], &["cat"]];
         assert_eq!(copy_with(tools, "text"), Ok(()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failing_tool_is_reported_by_name() {
         let tools: &[&[&str]] = &[&["false"]];

@@ -166,12 +166,7 @@ mod tests {
 
     #[test]
     fn truncates_large_output() {
-        let out = run_bash(
-            "head -c 20000 /dev/zero | tr '\\0' a",
-            &[],
-            TIMEOUT,
-            &NO_CANCEL,
-        );
+        let out = run_bash("yes a | head -c 20000", &[], TIMEOUT, &NO_CANCEL);
         assert!(out.ends_with("[truncated]\n[exit 0]"));
     }
 }

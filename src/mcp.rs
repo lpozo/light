@@ -630,6 +630,7 @@ fn exposed_name(server: &str, tool: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use std::io::Read;
     use std::net::TcpListener;
 
@@ -638,7 +639,7 @@ mod tests {
         let mut config = BTreeMap::new();
         config.insert(
             "fake".to_string(),
-            ServerConfig::stdio("python3", vec![script.to_string()]),
+            ServerConfig::stdio(testing::python(), vec![script.to_string()]),
         );
         config
     }
