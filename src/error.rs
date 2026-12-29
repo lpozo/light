@@ -11,3 +11,13 @@ impl fmt::Display for Cancelled {
 }
 
 impl Error for Cancelled {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_is_reported_as_a_cancelled_turn() {
+        assert_eq!(Cancelled.to_string(), "turn cancelled");
+    }
+}
