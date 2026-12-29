@@ -5,6 +5,12 @@ const TOOLS: &[&[&str]] = &[
     &["pbcopy"],
     &["wl-copy"],
     &["xclip", "-selection", "clipboard"],
+    &[
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        "$input | Set-Clipboard",
+    ],
 ];
 
 pub(super) fn copy(text: &str) -> Result<(), String> {
@@ -32,7 +38,7 @@ fn copy_with(tools: &[&[&str]], text: &str) -> Result<(), String> {
             Err(format!("{} failed", tool[0]))
         };
     }
-    Err("could not find pbcopy, wl-copy or xclip".to_string())
+    Err("could not find pbcopy, wl-copy, xclip or PowerShell".to_string())
 }
 
 #[cfg(test)]
