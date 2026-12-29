@@ -175,13 +175,13 @@ mod tests {
             name: "OLLAMA".to_string(),
             base_url: "http://localhost:11434/v1".to_string(),
             api_key_env: None,
-            model: "otro".to_string(),
+            model: "other".to_string(),
         };
         save_provider(&path, &config).unwrap();
         let providers = load_providers(&path).unwrap();
         let names: Vec<&str> = providers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["OLLAMA", "openrouter"]);
-        assert_eq!(providers[0].model, "otro");
+        assert_eq!(providers[0].model, "other");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
