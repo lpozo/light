@@ -14,7 +14,7 @@ light starts small. What the model sees on the first turn is fixed and short:
 | Part | At startup | Turned on with |
 | --- | --- | --- |
 | System prompt | Loaded | Always on |
-| Memory (`memory.md`) | Loaded into the prompt | Always on (edit or `/memory`) |
+| Memory (`memory.md`) | Read at the start of every turn and added to the prompt | Always on (edit the file or use `/memory`) |
 | `bash` tool | Available | Always on |
 | Skills | **Off**: their list is not in the prompt | `/skills on`, or `--skills` at startup |
 | MCP servers | **Off**: configured, not launched, no tools offered | `/mcp on`, or `/mcp <url>` |
