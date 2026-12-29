@@ -742,8 +742,8 @@ mod tests {
     fn calls_a_tool_and_returns_its_text() {
         let mut mcp = Mcp::with_config(fixture_config());
         mcp.enable(&[]).unwrap();
-        let out = mcp.call("mcp__fake__echo", json!({ "text": "hola" }));
-        assert_eq!(out, "echo: hola");
+        let out = mcp.call("mcp__fake__echo", json!({ "text": "hello" }));
+        assert_eq!(out, "echo: hello");
     }
 
     #[test]

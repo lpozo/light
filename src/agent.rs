@@ -652,8 +652,8 @@ mod tests {
 
     #[test]
     fn summaries_drop_the_reasoning_block() {
-        assert_eq!(strip_reasoning("pienso...</think>\nResumen"), "Resumen");
-        assert_eq!(strip_reasoning("  Resumen  "), "Resumen");
+        assert_eq!(strip_reasoning("thinking...</think>\nSummary"), "Summary");
+        assert_eq!(strip_reasoning("  Summary  "), "Summary");
     }
 
     #[test]

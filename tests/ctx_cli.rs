@@ -39,28 +39,26 @@ impl Drop for Session {
 #[test]
 fn list_prints_groups_from_state() {
     let session = Session::new("list");
-    let state =
-        r#"{"groups":[{"id":1,"tokens":8,"preview":"hola"},{"id":2,"tokens":11,"preview":"eco"}]}"#;
+    let state = r#"{"groups":[{"id":1,"tokens":8,"preview":"hello"},{"id":2,"tokens":11,"preview":"eco"}]}"#;
     fs::write(session.dir.join("state.json"), state).unwrap();
 
     let output = session.ctx(&["list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success());
-    assert!(stdout.contains("1\t~8 tokens\thola"), "{stdout}");
+    assert!(stdout.contains("1\t~8 tokens\thello"), "{stdout}");
     assert!(stdout.contains("2\t~11 tokens\teco"), "{stdout}");
 }
 
 #[test]
 fn list_hides_groups_with_a_pending_drop() {
     let session = Session::new("pending");
-    let state =
-        r#"{"groups":[{"id":1,"tokens":8,"preview":"hola"},{"id":2,"tokens":11,"preview":"eco"}]}"#;
+    let state = r#"{"groups":[{"id":1,"tokens":8,"preview":"hello"},{"id":2,"tokens":11,"preview":"eco"}]}"#;
     fs::write(session.dir.join("state.json"), state).unwrap();
     session.ctx(&["drop", "1"]);
 
     let output = session.ctx(&["list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(!stdout.contains("hola"), "{stdout}");
+    assert!(!stdout.contains("hello"), "{stdout}");
     assert!(stdout.contains("2\t~11 tokens\teco"), "{stdout}");
     assert!(stdout.contains("pending: drop [1]"), "{stdout}");
 }

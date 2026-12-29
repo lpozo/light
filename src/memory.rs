@@ -154,10 +154,10 @@ mod tests {
     fn the_prompt_section_appears_only_with_facts() {
         let mut memory = Memory::new(None);
         assert!(memory.section().is_none());
-        memory.facts = vec!["Me llamo Pepe".to_string()];
+        memory.facts = vec!["My name is Pepe".to_string()];
         let section = memory.section().unwrap();
         assert!(section.starts_with("\n\n# Memory\n"));
-        assert!(section.ends_with("- Me llamo Pepe\n"));
+        assert!(section.ends_with("- My name is Pepe\n"));
     }
 
     #[test]
@@ -197,7 +197,7 @@ mod tests {
     fn invalid_facts_and_numbers_are_rejected() {
         let path = temp_file("invalid");
         assert!(add(&path, "   ").is_err());
-        assert!(add(&path, "una\notra").is_err());
+        assert!(add(&path, "one\nanother").is_err());
         add(&path, "one").unwrap();
         assert!(remove(&path, 0).is_err());
         assert!(remove(&path, 2).is_err());

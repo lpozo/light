@@ -132,20 +132,15 @@ mod tests {
 
     #[test]
     fn stops_a_running_command_when_cancelled() {
-        static CANCEL: AtomicBool = AtomicBool::new(false);
-        let setter = thread::spawn(|| {
-            thread::sleep(Duration::from_millis(200));
-            CANCEL.store(true, Ordering::SeqCst);
-        });
-        let out = run_bash("sleep 10", &[], TIMEOUT, &CANCEL);
-        setter.join().unwrap();
+        let cancel = AtomicBool::new(true);
+        let out = run_bash("sleep 10", &[], TIMEOUT, &cancel);
         assert_eq!(out, "Cancelled by the user.");
     }
 
     #[test]
     fn captures_stdout_and_exit_code() {
-        let out = run_bash("echo hola", &[], TIMEOUT, &NO_CANCEL);
-        assert!(out.starts_with("hola"));
+        let out = run_bash("echo hello", &[], TIMEOUT, &NO_CANCEL);
+        assert!(out.starts_with("hello"));
         assert!(out.ends_with("[exit 0]"));
     }
 

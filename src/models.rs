@@ -173,6 +173,8 @@ fn chat_models(models: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::ProviderConfig;
+    use crate::testing::serve_once;
 
     #[test]
     fn drops_embedding_models_from_listings() {
@@ -198,5 +200,152 @@ mod tests {
             command(&mut client, "a b c"),
             "Usage: /model [provider] [model]"
         );
+    }
+
+    fn provider(name: &str, base_url: &str) -> ProviderConfig {
+        ProviderConfig {
+            name: name.to_string(),
+            base_url: base_url.to_string(),
+            api_key_env: None,
+            model: "m1".to_string(),
+        }
+    }
+
+    fn catalog_of(models: Vec<String>) -> Catalog {
+        Catalog {
+            providers: vec![ProviderModels {
+                name: "a".to_string(),
+                models: Ok(models),
+            }],
+            active: Choice {
+                provider: "a".to_string(),
+                model: "m03".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn listing_marks_the_active_model_and_truncates_long_lists() {
+        let models = (0..25).map(|i| format!("m{i:02}")).collect();
+        let text = listing(&catalog_of(models));
+        assert!(text.starts_with("a (active)\n"));
+        assert!(text.contains("  * m03\n"));
+        assert!(text.contains("  m00\n"));
+        assert!(text.contains("  m19\n"));
+        assert!(!text.contains("m20"));
+        assert!(text.ends_with("… and 5 more; search with /model <text>"));
+    }
+
+    #[test]
+    fn listing_shows_why_a_provider_is_unavailable() {
+        let catalog = Catalog {
+            providers: vec![ProviderModels {
+                name: "b".to_string(),
+                models: Err("HTTP 500".to_string()),
+            }],
+            active: Choice {
+                provider: String::new(),
+                model: String::new(),
+            },
+        };
+        assert_eq!(listing(&catalog), "b\n  unavailable: HTTP 500");
+        assert!(catalog.choices().is_empty());
+    }
+
+    #[test]
+    fn choices_are_every_model_of_every_available_provider() {
+        let catalog = Catalog {
+            providers: vec![
+                ProviderModels {
+                    name: "a".to_string(),
+                    models: Ok(vec!["x".to_string(), "y".to_string()]),
+                },
+                ProviderModels {
+                    name: "b".to_string(),
+                    models: Err("down".to_string()),
+                },
+            ],
+            active: Choice {
+                provider: "a".to_string(),
+                model: "x".to_string(),
+            },
+        };
+        let choices: Vec<(String, String)> = catalog
+            .choices()
+            .into_iter()
+            .map(|choice| (choice.provider, choice.model))
+            .collect();
+        assert_eq!(
+            choices,
+            [
+                ("a".to_string(), "x".to_string()),
+                ("a".to_string(), "y".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_provider_and_model_select_directly() {
+        let mut client =
+            Client::for_tests_with(vec![provider("a", "http://x"), provider("b", "http://y")]);
+        assert_eq!(command(&mut client, "b m9"), "Model: m9 (b).");
+        assert_eq!(client.active_provider(), Some("b"));
+        assert_eq!(client.model, "m9");
+    }
+
+    #[test]
+    fn a_model_name_found_on_a_provider_selects_it() {
+        let (a, _) = serve_once(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"x1"}]}"#,
+            "",
+        );
+        let (b, _) = serve_once(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"target"}]}"#,
+            "",
+        );
+        let mut client = Client::for_tests_with(vec![provider("a", &a), provider("b", &b)]);
+        assert_eq!(command(&mut client, "target"), "Model: target (b).");
+        assert_eq!(client.active_provider(), Some("b"));
+    }
+
+    #[test]
+    fn a_partial_name_lists_the_matches() {
+        let (url, _) = serve_once(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"qwen3.5:latest"},{"id":"qwen3-coder"},{"id":"llama"},{"id":"nomic-embed-text"}]}"#,
+            "",
+        );
+        let mut client = Client::for_tests_with(vec![provider("a", &url)]);
+        let text = command(&mut client, "qwen");
+        assert_eq!(
+            text,
+            "Models matching \"qwen\":\n  a  qwen3-coder\n  a  qwen3.5:latest\nSwitch with /model <provider> <model>."
+        );
+    }
+
+    #[test]
+    fn a_name_that_matches_nothing_says_so() {
+        let (url, _) = serve_once(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"llama"}]}"#,
+            "",
+        );
+        let mut client = Client::for_tests_with(vec![provider("a", &url)]);
+        assert_eq!(
+            command(&mut client, "zzz"),
+            "No models match \"zzz\". Use /model to see the list."
+        );
+    }
+
+    #[test]
+    fn no_providers_is_reported_before_anything_else() {
+        let mut client = Client::for_tests_with(vec![]);
+        assert_eq!(command(&mut client, ""), providers::NO_PROVIDERS);
     }
 }

@@ -108,3 +108,60 @@ impl Ui for ChannelUi {
         answer.recv().unwrap_or(false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use std::thread;
+
+    #[test]
+    fn forward_sends_text_and_reasoning_to_their_own_methods() {
+        let (tx, rx) = channel();
+        let mut ui = ChannelUi(tx);
+        forward(&mut ui, Delta::Text("answer"));
+        forward(&mut ui, Delta::Reasoning("thought"));
+        assert!(matches!(rx.recv().unwrap(), UiMsg::TextDelta(text) if text == "answer"));
+        assert!(matches!(rx.recv().unwrap(), UiMsg::ReasoningDelta(text) if text == "thought"));
+    }
+
+    #[test]
+    fn tool_events_arrive_in_order() {
+        let (tx, rx) = channel();
+        let mut ui = ChannelUi(tx);
+        ui.tool_call("bash: ls");
+        ui.tool_output("main.rs");
+        assert!(matches!(rx.recv().unwrap(), UiMsg::ToolCall(label) if label == "bash: ls"));
+        assert!(matches!(rx.recv().unwrap(), UiMsg::ToolOutput(text) if text == "main.rs"));
+    }
+
+    #[test]
+    fn approval_returns_the_answer_given_by_the_screen() {
+        let (tx, rx) = channel();
+        let asked = thread::spawn(move || ChannelUi(tx).approve("rm file"));
+        let Ok(UiMsg::Approval { label, reply }) = rx.recv() else {
+            panic!("expected an approval request");
+        };
+        assert_eq!(label, "rm file");
+        reply.send(true).unwrap();
+        assert!(asked.join().unwrap());
+    }
+
+    #[test]
+    fn approval_is_denied_when_the_screen_is_gone() {
+        let (tx, rx) = channel();
+        drop(rx);
+        assert!(!ChannelUi(tx).approve("rm file"));
+    }
+
+    #[test]
+    fn approval_is_denied_when_the_answer_is_dropped() {
+        let (tx, rx) = channel();
+        let asked = thread::spawn(move || ChannelUi(tx).approve("rm file"));
+        let Ok(UiMsg::Approval { reply, .. }) = rx.recv() else {
+            panic!("expected an approval request");
+        };
+        drop(reply);
+        assert!(!asked.join().unwrap());
+    }
+}

@@ -108,18 +108,17 @@ impl Client {
 
     #[cfg(test)]
     pub fn for_tests() -> Self {
-        Self::new(
-            vec![ProviderConfig {
-                name: "ollama".to_string(),
-                base_url: "http://localhost:11434/v1".to_string(),
-                api_key_env: None,
-                model: "qwen3.5:latest".to_string(),
-            }],
-            None,
-            None,
-            None,
-        )
-        .unwrap()
+        Self::for_tests_with(vec![ProviderConfig {
+            name: "ollama".to_string(),
+            base_url: "http://localhost:11434/v1".to_string(),
+            api_key_env: None,
+            model: "qwen3.5:latest".to_string(),
+        }])
+    }
+
+    #[cfg(test)]
+    pub fn for_tests_with(configs: Vec<ProviderConfig>) -> Self {
+        Self::new(configs, None, None, None).unwrap()
     }
 
     pub fn active_provider(&self) -> Option<&str> {
@@ -267,5 +266,177 @@ impl ChatModel for Client {
             return Err(format!("HTTP {status}: {text}").into());
         }
         read_stream(BufReader::new(response), cancel, on_delta)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{serve_once, temp_dir};
+
+    static NO_CANCEL: AtomicBool = AtomicBool::new(false);
+
+    const MISSING_KEY: &str = "LIGHT_TEST_CLIENT_MISSING_KEY";
+
+    fn config(name: &str, base_url: &str, api_key_env: Option<&str>) -> ProviderConfig {
+        ProviderConfig {
+            name: name.to_string(),
+            base_url: base_url.to_string(),
+            api_key_env: api_key_env.map(str::to_string),
+            model: "m1".to_string(),
+        }
+    }
+
+    #[test]
+    fn models_are_listed_sorted_and_sent_with_the_key() {
+        // PATH is always set, so its value is a known key to check the header against.
+        let (url, seen) = serve_once(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"zeta"},{"id":"alpha"},{"object":"no id"}]}"#,
+            "",
+        );
+        let client = Client::for_tests_with(vec![config("p", &url, Some("PATH"))]);
+        assert_eq!(client.models_of("p").unwrap(), ["alpha", "zeta"]);
+        let request = seen.recv().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("get /test/models "));
+        let key = env::var("PATH").unwrap().to_ascii_lowercase();
+        assert!(request.contains(&format!("authorization: bearer {key}")));
+    }
+
+    #[test]
+    fn model_listing_reports_http_errors() {
+        let (url, _seen) = serve_once("500 Internal Server Error", "text/plain", "boom", "");
+        let client = Client::for_tests_with(vec![config("p", &url, None)]);
+        assert_eq!(
+            client.models_of("p").unwrap_err(),
+            "HTTP 500 Internal Server Error"
+        );
+    }
+
+    #[test]
+    fn a_missing_key_fails_before_any_request() {
+        let client = Client::for_tests_with(vec![config(
+            "p",
+            "http://127.0.0.1:9/v1",
+            Some(MISSING_KEY),
+        )]);
+        assert_eq!(
+            client.models_of("p").unwrap_err(),
+            format!("environment variable {MISSING_KEY} is missing")
+        );
+    }
+
+    #[test]
+    fn listing_an_unknown_provider_fails() {
+        let client = Client::for_tests();
+        assert_eq!(
+            client.models_of("nope").unwrap_err(),
+            "no provider \"nope\""
+        );
+    }
+
+    #[test]
+    fn chat_sends_the_messages_and_returns_the_streamed_reply() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n";
+        let (url, seen) = serve_once("200 OK", "text/event-stream", sse, "");
+        let client = Client::for_tests_with(vec![config("p", &url, None)]);
+        let messages = [json!({"role": "user", "content": "hello"})];
+        let tools = [json!({"type": "function", "function": {"name": "bash"}})];
+        let reply = client
+            .chat(&messages, &tools, &NO_CANCEL, &mut |_| {})
+            .unwrap();
+        assert_eq!(reply.message["content"], "Hi");
+        let request = seen.recv().unwrap();
+        assert!(request.starts_with("POST /test/chat/completions "));
+    }
+
+    #[test]
+    fn chat_reports_http_errors_with_the_body() {
+        let (url, _seen) = serve_once("401 Unauthorized", "text/plain", "bad key", "");
+        let client = Client::for_tests_with(vec![config("p", &url, None)]);
+        let err = client
+            .chat(&[], &[], &NO_CANCEL, &mut |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "HTTP 401 Unauthorized: bad key");
+    }
+
+    #[test]
+    fn chat_without_a_provider_is_an_error() {
+        let client = Client::for_tests_with(vec![]);
+        let err = client
+            .chat(&[], &[], &NO_CANCEL, &mut |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), providers::NO_PROVIDERS);
+    }
+
+    #[test]
+    fn the_first_provider_is_activated_and_saving_again_replaces_it() {
+        let mut client = Client::for_tests_with(vec![]);
+        let saved = client.add_provider(config("a", "http://x", None)).unwrap();
+        assert_eq!(saved, "Provider \"a\" saved.");
+        assert_eq!(client.active_provider(), Some("a"));
+        assert_eq!(client.model, "m1");
+
+        let saved = client.add_provider(config("B", "http://y", None)).unwrap();
+        assert_eq!(saved, "Provider \"B\" saved. Select it with /model.");
+        client.add_provider(config("A", "http://z", None)).unwrap();
+        assert_eq!(client.provider_names(), ["A", "B"]);
+    }
+
+    #[test]
+    fn a_provider_with_a_missing_key_says_which_variable_to_set() {
+        let mut client = Client::for_tests_with(vec![]);
+        let saved = client
+            .add_provider(config("a", "http://x", Some(MISSING_KEY)))
+            .unwrap();
+        assert!(saved.ends_with(&format!(
+            "Set {MISSING_KEY} in your shell and restart Light to use it."
+        )));
+    }
+
+    #[test]
+    fn selecting_an_unknown_provider_lists_the_known_ones() {
+        let mut client = Client::for_tests();
+        assert_eq!(
+            client.select("zz", "m").unwrap_err(),
+            "No provider \"zz\". Providers: ollama."
+        );
+        let mut empty = Client::for_tests_with(vec![]);
+        assert_eq!(
+            empty.select("zz", "m").unwrap_err(),
+            providers::NO_PROVIDERS
+        );
+    }
+
+    #[test]
+    fn the_saved_selection_is_restored_ignoring_case() {
+        let configs = vec![config("a", "http://x", None), config("b", "http://y", None)];
+        let saved = Some(("B".to_string(), "chosen".to_string()));
+        let client = Client::new(configs, saved, None, None).unwrap();
+        assert_eq!(client.active_provider(), Some("b"));
+        assert_eq!(client.model, "chosen");
+    }
+
+    #[test]
+    fn the_selection_is_written_to_the_state_file() {
+        let dir = temp_dir("client-state");
+        let state = dir.join("state.json");
+        let mut client = Client::new(
+            vec![config("a", "http://x", None)],
+            None,
+            None,
+            Some(state.clone()),
+        )
+        .unwrap();
+        client.select("a", "picked").unwrap();
+        client.save_selection().unwrap();
+        assert_eq!(
+            providers::load_state(&state),
+            Some(("a".to_string(), "picked".to_string()))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

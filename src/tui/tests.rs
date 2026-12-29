@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::ProviderModels;
 use ratatui::crossterm::event::MouseEvent;
 use std::env;
 use std::fs;
@@ -558,4 +559,161 @@ fn reasoning_stays_collapsed_until_ctrl_t_shows_it() {
     assert!(expanded.contains("first idea"), "{expanded}");
     assert!(expanded.contains("second idea"), "{expanded}");
     assert!(expanded.contains("Answer"), "{expanded}");
+}
+
+fn models_catalog() -> Catalog {
+    Catalog {
+        providers: vec![
+            ProviderModels {
+                name: "a".to_string(),
+                models: Ok(vec!["m1".to_string(), "m2".to_string()]),
+            },
+            ProviderModels {
+                name: "b".to_string(),
+                models: Ok(vec!["x".to_string()]),
+            },
+        ],
+        active: Choice {
+            provider: "b".to_string(),
+            model: "x".to_string(),
+        },
+    }
+}
+
+#[test]
+fn the_model_picker_selects_the_highlighted_model_on_enter() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    match requests.try_recv() {
+        Ok(Action::SelectModel { provider, model }) => {
+            assert_eq!((provider.as_str(), model.as_str()), ("a", "m2"));
+        }
+        _ => panic!("expected a model selection"),
+    }
+}
+
+#[test]
+fn escape_closes_the_model_picker_without_selecting() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn typing_filters_the_model_picker_and_enter_with_no_match_selects_nothing() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    type_text(&mut app, "a/");
+    assert_eq!(app.picker.as_ref().unwrap().visible().len(), 2);
+    type_text(&mut app, "zz");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    assert!(requests.try_recv().is_err());
+}
+
+fn rendered(app: &App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+#[test]
+fn enter_is_ignored_while_a_turn_is_running() {
+    let (mut app, requests, _events) = app();
+    app.busy = true;
+    type_text(&mut app, "hello");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.composer_text(), "hello");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn an_empty_message_is_not_sent() {
+    let (mut app, requests, _events) = app();
+    press(&mut app, KeyCode::Char(' '), KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn exit_quits_the_app() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/exit");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.should_quit);
+}
+
+#[test]
+fn clear_empties_the_screen_and_asks_the_agent_to_clear() {
+    let (mut app, requests, _events) = app();
+    app.push(Kind::Info, "earlier output");
+    type_text(&mut app, "/clear");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(!rendered(&app).contains("earlier output"));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Action::Command(Command::Clear))
+    ));
+}
+
+#[test]
+fn resume_with_a_number_asks_the_agent_for_that_conversation() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/resume 2");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Action::Command(Command::Resume(reference))) if reference == "2"
+    ));
+}
+
+#[test]
+fn compact_and_memory_suggest_mark_the_turn_as_busy() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/compact");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.busy);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Action::Command(Command::Compact))
+    ));
+
+    app.busy = false;
+    type_text(&mut app, "/memory suggest");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.busy);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Action::Command(Command::MemorySuggest))
+    ));
+    assert!(rendered(&app).contains("Summarizing the conversation"));
+}
+
+#[test]
+fn skills_without_any_installed_says_so_without_asking_the_agent() {
+    let (mut app, requests, _events) = app();
+    type_text(&mut app, "/skills");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(rendered(&app).contains("No skills"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn typing_a_slash_lists_the_matching_commands_above_the_composer() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/mo");
+    let screen = rendered(&app);
+    assert!(screen.contains(" comandos "), "{screen}");
+    assert!(screen.contains("/model"), "{screen}");
 }
