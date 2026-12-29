@@ -357,4 +357,51 @@ mod tests {
         let lines = render("text **unclosed\n```\npartial code", 30);
         assert!(!lines.is_empty());
     }
+
+    #[test]
+    fn rules_quotes_and_task_lists() {
+        let out = text(&render("---\n\n> quoted\n\n- [x] done\n- [ ] todo", 40));
+        assert!(out.contains(&"─".repeat(40)), "{out:?}");
+        assert!(out.contains(&"│ quoted".to_string()), "{out:?}");
+        assert!(out.contains(&"• [x] done".to_string()), "{out:?}");
+        assert!(out.contains(&"• [ ] todo".to_string()), "{out:?}");
+    }
+
+    #[test]
+    fn nested_lists_are_indented() {
+        let out = text(&render("- a\n  - b", 40));
+        assert!(out.contains(&"• a".to_string()), "{out:?}");
+        assert!(out.contains(&"  • b".to_string()), "{out:?}");
+    }
+
+    #[test]
+    fn tables_put_each_row_on_its_own_line() {
+        let out = text(&render("| a | b |\n|---|---|\n| 1 | 2 |", 40));
+        assert!(out.iter().any(|line| line.contains("a │ b")), "{out:?}");
+        assert!(out.iter().any(|line| line.contains("1 │ 2")), "{out:?}");
+    }
+
+    #[test]
+    fn links_images_and_strikethrough_keep_their_text() {
+        let out = text(&render(
+            "[site](https://example.org) ~~old~~ ![logo](x.png)\nnext",
+            60,
+        ));
+        let joined = out.join("\n");
+        assert!(joined.contains("site"), "{joined}");
+        assert!(joined.contains("old"), "{joined}");
+        assert!(joined.contains("logo"), "{joined}");
+        assert!(joined.contains("next"), "{joined}");
+    }
+
+    #[test]
+    fn html_is_shown_as_written() {
+        let out = text(&render("<b>hi</b>", 40));
+        assert!(out.iter().any(|line| line.contains("<b>hi</b>")), "{out:?}");
+    }
+
+    #[test]
+    fn a_tiny_width_still_renders() {
+        assert!(!render("a long sentence that must wrap", 0).is_empty());
+    }
 }
