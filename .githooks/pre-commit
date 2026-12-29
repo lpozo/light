@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+if ! command -v cargo-deny >/dev/null 2>&1; then
+    echo "pre-commit: cargo-deny is required. Install it with: cargo install cargo-deny --locked" >&2
+    exit 1
+fi
+
+run() {
+    echo "pre-commit: $*"
+    "$@"
+}
+
+run cargo fmt --check
+run cargo clippy --all-targets -- -D warnings -F unsafe_code
+run cargo deny check
