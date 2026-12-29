@@ -65,13 +65,11 @@ pub fn default_sources() -> Vec<(Origin, PathBuf)> {
     if let Ok(cwd) = env::current_dir() {
         sources.push((Origin::Local, cwd.join(LOCAL_DIR)));
     }
-    let global: Vec<PathBuf> = match env::var("LIGHT_SKILLS_DIRS") {
-        Ok(value) => value
-            .split(':')
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
+    let global: Vec<PathBuf> = match env::var_os("LIGHT_SKILLS_DIRS") {
+        Some(value) => env::split_paths(&value)
+            .filter(|dir| !dir.as_os_str().is_empty())
             .collect(),
-        Err(_) => paths::home_file(".agents/skills")
+        None => paths::home_file(".agents/skills")
             .map(|dir| vec![dir])
             .unwrap_or_default(),
     };

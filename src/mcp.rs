@@ -72,7 +72,7 @@ pub fn host_of(url: &str) -> Result<String, String> {
 pub fn config_path() -> Option<PathBuf> {
     match env::var_os("LIGHT_MCP_CONFIG") {
         Some(path) => Some(PathBuf::from(path)),
-        None => paths::home_file(".config/light/mcp.json"),
+        None => paths::config_file("mcp.json"),
     }
 }
 

@@ -24,7 +24,7 @@ pub struct Summary {
 }
 
 pub fn default_dir() -> Option<PathBuf> {
-    paths::home_file(".local/share/light/conversations")
+    paths::data_file("conversations")
 }
 
 #[derive(Default)]

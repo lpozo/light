@@ -5,7 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn default_path() -> Option<PathBuf> {
-    paths::home_file(".config/light/memory.md")
+    paths::config_file("memory.md")
 }
 
 #[derive(Default)]
