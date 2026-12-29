@@ -68,8 +68,10 @@ On startup it uses the last provider and model you selected, saved in `~/.config
 | `LIGHT_PROVIDERS_CONFIG` | `~/.config/light/providers.json` | Path to the providers file. |
 | `LIGHT_CTX_LIMIT` | `200000` | Context window size in tokens, for the budget percentage. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Path to the MCP servers config file. |
-| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated by `:`. Local ones (`./.agents/skills`) are unchanged. |
+| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated like `PATH` (`:` on Unix, `;` on Windows). Local ones (`./.agents/skills`) are unchanged. |
 | `LIGHT_WEB_CONFIG` | `~/.config/light/web.json` | Path to the web tools config file. |
+
+On Windows, configuration and conversations live in `%APPDATA%\light` instead of `~/.config/light` and `~/.local/share/light`. The `bash` tool needs Git Bash on the `PATH`.
 | `LIGHT_TUI` | `fullscreen` | TUI mode: `fullscreen` (alternate screen, with its own scroll) or `inline` (drawn at the bottom, conversation stays in the terminal scrollback). |
 
 ### Interface
