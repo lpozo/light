@@ -11,6 +11,7 @@ pub enum Command {
     MemorySuggest,
     Provider,
     Mcp(String),
+    Web(String),
     Unknown(String),
 }
 
@@ -45,6 +46,10 @@ const CATALOG: &[(&str, &str)] = &[
     (
         "/skill",
         "uses a skill, with an optional task (/skill <name> [task])",
+    ),
+    (
+        "/web",
+        "enables or disables websearch and webfetch for the model (/web [on|off])",
     ),
     ("/help", "shows the help"),
     ("/exit", "exits"),
@@ -101,6 +106,12 @@ pub fn parse(input: &str) -> Option<Command> {
     {
         return Some(Command::Mcp(args.trim().to_string()));
     }
+    if let Some(args) = input
+        .strip_prefix("/web")
+        .filter(|args| args.is_empty() || args.starts_with(' '))
+    {
+        return Some(Command::Web(args.trim().to_string()));
+    }
     Some(match input {
         "/exit" | "/quit" => Command::Exit,
         "/clear" => Command::Clear,
@@ -145,12 +156,12 @@ mod tests {
         assert_eq!(parse("/memory"), Some(Command::Memory(String::new())));
         assert_eq!(parse("/memory suggest"), Some(Command::MemorySuggest));
         assert_eq!(
-            parse("/memory add Me llamo Pepe"),
-            Some(Command::Memory("add Me llamo Pepe".to_string()))
+            parse("/memory add My name is Pepe"),
+            Some(Command::Memory("add My name is Pepe".to_string()))
         );
         assert_eq!(
-            parse("/memoria"),
-            Some(Command::Unknown("/memoria".to_string()))
+            parse("/recall"),
+            Some(Command::Unknown("/recall".to_string()))
         );
     }
 
@@ -159,8 +170,8 @@ mod tests {
         assert_eq!(parse("/resume"), Some(Command::Resume(String::new())));
         assert_eq!(parse("/resume 2"), Some(Command::Resume("2".to_string())));
         assert_eq!(
-            parse("/resumen"),
-            Some(Command::Unknown("/resumen".to_string()))
+            parse("/summary"),
+            Some(Command::Unknown("/summary".to_string()))
         );
     }
 
@@ -175,6 +186,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_web_with_its_arguments() {
+        assert_eq!(parse("/web"), Some(Command::Web(String::new())));
+        assert_eq!(parse("/web on"), Some(Command::Web("on".to_string())));
+        assert_eq!(parse("/web off"), Some(Command::Web("off".to_string())));
+        assert_eq!(parse("/webx"), Some(Command::Unknown("/webx".to_string())));
+    }
+
+    #[test]
     fn completes_slash_commands_by_prefix() {
         let names = |input| -> Vec<&'static str> {
             completions(input)
@@ -186,7 +205,7 @@ mod tests {
         assert_eq!(names("/mo"), ["/model"]);
         assert_eq!(names("/skill"), ["/skills", "/skill"]);
         assert!(names("/x").is_empty());
-        assert!(names("hola").is_empty());
+        assert!(names("hello").is_empty());
         assert!(names("/mo dels").is_empty());
     }
 

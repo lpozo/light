@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const MAX_OUTPUT: usize = 10_000;
+pub const MAX_OUTPUT: usize = 10_000;
 
 pub fn bash_tool() -> Value {
     json!({
@@ -19,6 +19,40 @@ pub fn bash_tool() -> Value {
                     "command": { "type": "string", "description": "Command to run." }
                 },
                 "required": ["command"]
+            }
+        }
+    })
+}
+
+pub fn websearch_tool() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "websearch",
+            "description": "Search the web with Brave Search and return titles, URLs and snippets. Use it to find pages or facts outside the local machine.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search query." }
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+pub fn webfetch_tool() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "webfetch",
+            "description": "Fetch an http or https URL and return the page as plain text, truncated if long. Use it to read a specific page found with websearch or given by the user.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "URL to fetch." }
+                },
+                "required": ["url"]
             }
         }
     })

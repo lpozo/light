@@ -8,6 +8,7 @@ use crate::memory::Memory;
 use crate::providers::{self, ProviderConfig};
 use crate::skills::{self, Expanded, Skill};
 use crate::ui::{Reply, Ui};
+use crate::web;
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -15,6 +16,7 @@ const LIST_LIMIT: usize = 10;
 const MEMORY_USAGE: &str = "Usage: /memory [list] · /memory add <text> · /memory del <number> · \
 /memory suggest · /memory accept <numbers>";
 const MCP_USAGE: &str = "Usage: /mcp [on|off [name...]] · /mcp <url> [--token-env VAR] · /mcp add <name> <command> [args...]";
+const WEB_USAGE: &str = "Usage: /web [on|off]";
 
 pub enum Action {
     Turn { text: String, message: String },
@@ -116,6 +118,7 @@ fn command_reply(agent: &mut Agent<Client>, command: Command, ui: &mut dyn Ui) -
         Command::Memory(args) => memory_command(agent, &args),
         Command::MemorySuggest => memory_suggest(agent),
         Command::Mcp(args) => mcp_command(agent, &args),
+        Command::Web(args) => web_command(agent, &args),
         Command::Unknown(other) => Reply::Error(format!("Unknown command: {other}. Try /help.")),
     }
 }
@@ -272,6 +275,29 @@ fn mcp_url<'a>(
     match agent.add_mcp_url(url, token_env) {
         Ok(text) => Reply::Info(text),
         Err(err) => Reply::Error(err),
+    }
+}
+
+fn web_command(agent: &mut Agent<Client>, args: &str) -> Reply {
+    match args.trim() {
+        "" => Reply::Info(if agent.web_enabled() {
+            "Web tools are active: websearch, webfetch.".to_string()
+        } else {
+            "Web tools are inactive. Enable them with /web on.".to_string()
+        }),
+        "on" => {
+            agent.set_web(true);
+            let mut text = "Web tools active: websearch, webfetch.".to_string();
+            if let Err(err) = web::search_key() {
+                text.push_str(&format!(" {err}"));
+            }
+            Reply::Info(text)
+        }
+        "off" => {
+            agent.set_web(false);
+            Reply::Info("Web tools inactive.".to_string())
+        }
+        _ => Reply::Info(WEB_USAGE.to_string()),
     }
 }
 
@@ -454,6 +480,19 @@ mod tests {
     }
 
     #[test]
+    fn web_on_and_off_toggle_the_tools() {
+        let dir = temp_dir("dispatch-web");
+        let mut agent = agent(&dir);
+        assert!(text(web_command(&mut agent, "")).contains("inactive"));
+        assert!(text(web_command(&mut agent, "maybe")).starts_with("Usage"));
+        assert!(text(web_command(&mut agent, "on")).contains("websearch, webfetch"));
+        assert!(agent.web_enabled());
+        assert!(text(web_command(&mut agent, "")).contains("active"));
+        assert!(text(web_command(&mut agent, "off")).contains("inactive"));
+        assert!(!agent.web_enabled());
+    }
+
+    #[test]
     fn compact_without_history_says_so() {
         let dir = temp_dir("dispatch-compact");
         let mut agent = agent(&dir);
@@ -468,8 +507,8 @@ mod tests {
             Input::Act(Action::Command(Command::Exit))
         ));
         assert!(matches!(
-            route("hola", &[], &BTreeSet::new()),
-            Input::Act(Action::Turn { ref message, .. }) if message == "hola"
+            route("hello", &[], &BTreeSet::new()),
+            Input::Act(Action::Turn { ref message, .. }) if message == "hello"
         ));
     }
 }

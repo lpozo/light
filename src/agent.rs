@@ -10,8 +10,9 @@ use crate::models;
 use crate::providers::ProviderConfig;
 use crate::session::Session;
 use crate::skills::{self, Skill};
-use crate::tools::{bash_tool, run_bash};
+use crate::tools::{bash_tool, run_bash, webfetch_tool, websearch_tool};
 use crate::ui::{Ui, forward};
+use crate::web;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -22,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_PROMPT: &str = "You are light, a personal assistant running in the user's terminal. \
-Your only tool is bash, which runs shell commands on the user's machine. Use it to read and write \
+Your main tool is bash, which runs shell commands on the user's machine. Use it to read and write \
 files, search, run programs and inspect the system. Work in small steps: run one command, read the \
 result, then decide the next step. Reply to the user in their language.
 
@@ -40,6 +41,10 @@ Some extra tools may come from MCP servers; use them when they fit the task.
 
 Ask before anything destructive (deleting, overwriting, sending data, pushing code). When the task \
 is done, reply to the user without calling a tool.";
+
+const WEB_PROMPT: &str = "\
+Web tools are enabled: `websearch` searches the web for pages and snippets, and `webfetch` reads \
+the text of a URL. Use them for information outside the local machine.";
 
 const MAX_STEPS: usize = 30;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -65,6 +70,7 @@ pub struct Agent<M: ChatModel = Client> {
     spend: f64,
     mcp: Mcp,
     mcp_config: Option<PathBuf>,
+    web_enabled: bool,
     tools: Vec<Value>,
     cancel: Arc<AtomicBool>,
     skills: Vec<Skill>,
@@ -111,7 +117,7 @@ impl<M: ChatModel> Agent<M> {
         mcp: Mcp,
         skills: Vec<Skill>,
     ) -> Self {
-        let tools = tool_definitions(&mcp);
+        let tools = tool_definitions(false, &mcp);
         Self {
             model,
             session,
@@ -122,6 +128,7 @@ impl<M: ChatModel> Agent<M> {
             spend: 0.0,
             mcp,
             mcp_config: None,
+            web_enabled: false,
             tools,
             cancel: Arc::new(AtomicBool::new(false)),
             skills,
@@ -143,6 +150,9 @@ impl<M: ChatModel> Agent<M> {
         let mut prompt = SYSTEM_PROMPT.to_string();
         if !self.skills_enabled.is_empty() {
             prompt.push_str(&skills::index(&self.skills, &self.skills_enabled));
+        }
+        if self.web_enabled {
+            prompt.push_str(WEB_PROMPT);
         }
         if let Some(section) = self.memory.section() {
             prompt.push_str(&section);
@@ -185,6 +195,19 @@ impl<M: ChatModel> Agent<M> {
         self.mcp_config = path;
     }
 
+    pub fn web_enabled(&self) -> bool {
+        self.web_enabled
+    }
+
+    pub fn set_web(&mut self, enabled: bool) {
+        self.web_enabled = enabled;
+        self.refresh_tools();
+    }
+
+    fn refresh_tools(&mut self) {
+        self.tools = tool_definitions(self.web_enabled, &self.mcp);
+    }
+
     pub fn mcp_status(&self) -> Vec<mcp::ServerStatus> {
         self.mcp.status()
     }
@@ -195,13 +218,13 @@ impl<M: ChatModel> Agent<M> {
 
     pub fn mcp_on(&mut self, names: &[String]) -> Result<Vec<String>, String> {
         let warnings = self.mcp.enable(names)?;
-        self.tools = tool_definitions(&self.mcp);
+        self.refresh_tools();
         Ok(warnings)
     }
 
     pub fn mcp_off(&mut self, names: &[String]) -> Result<(), String> {
         self.mcp.disable(names)?;
-        self.tools = tool_definitions(&self.mcp);
+        self.refresh_tools();
         Ok(())
     }
 
@@ -241,7 +264,7 @@ impl<M: ChatModel> Agent<M> {
                 .unwrap_or(warning);
             return Err(format!("Could not connect: {reason}"));
         }
-        self.tools = tool_definitions(&self.mcp);
+        self.refresh_tools();
         let tools = self
             .mcp
             .status()
@@ -470,6 +493,16 @@ impl<M: ChatModel> Agent<M> {
                 .unwrap_or(Value::Null);
         let output = if name == "bash" {
             self.run_command(&arguments, ui)
+        } else if name == "websearch" && self.web_enabled {
+            let query = arguments["query"].as_str().unwrap_or_default();
+            self.run_web(&format!("websearch: {query}"), ui, || {
+                web::search(query, &self.cancel)
+            })
+        } else if name == "webfetch" && self.web_enabled {
+            let url = arguments["url"].as_str().unwrap_or_default();
+            self.run_web(&format!("webfetch: {url}"), ui, || {
+                web::fetch(url, &self.cancel)
+            })
         } else if self.mcp.has(name) {
             self.run_mcp(name, arguments, ui)
         } else {
@@ -494,6 +527,17 @@ impl<M: ChatModel> Agent<M> {
         run_bash(command, &self.session.env(), COMMAND_TIMEOUT, &self.cancel)
     }
 
+    fn run_web(&self, label: &str, ui: &mut dyn Ui, run: impl FnOnce() -> String) -> String {
+        ui.tool_call(label);
+        if self.cancel.load(Ordering::SeqCst) {
+            return "Cancelled by the user.".to_string();
+        }
+        if !self.auto_yes && !ui.approve(label) {
+            return "The user rejected this command.".to_string();
+        }
+        run()
+    }
+
     fn run_mcp(&mut self, name: &str, arguments: Value, ui: &mut dyn Ui) -> String {
         let arguments = if arguments.is_null() {
             json!({})
@@ -509,8 +553,12 @@ impl<M: ChatModel> Agent<M> {
     }
 }
 
-fn tool_definitions(mcp: &Mcp) -> Vec<Value> {
+fn tool_definitions(web: bool, mcp: &Mcp) -> Vec<Value> {
     let mut tools = vec![bash_tool()];
+    if web {
+        tools.push(websearch_tool());
+        tools.push(webfetch_tool());
+    }
     tools.extend(mcp.definitions());
     tools
 }
@@ -616,7 +664,7 @@ mod tests {
         agent.spend = 0.5;
         agent
             .context
-            .add(vec![json!({ "role": "user", "content": "hola" })]);
+            .add(vec![json!({ "role": "user", "content": "hello" })]);
         let dir = agent.new_conversation().unwrap();
         assert!(agent.context.is_empty());
         assert_eq!(agent.budget().spend, 0.0);
@@ -641,7 +689,7 @@ mod tests {
         let mut agent = Agent::new(client, session, true, 1000, Mcp::default(), Vec::new());
         agent
             .context
-            .add(vec![json!({ "role": "user", "content": "hola" })]);
+            .add(vec![json!({ "role": "user", "content": "hello" })]);
         agent.clear().unwrap();
         assert_eq!(agent.context.tokens(), 0);
     }
@@ -665,14 +713,14 @@ mod tests {
         let mut agent = stored_agent(&dir);
         agent
             .context
-            .add(vec![json!({ "role": "user", "content": "hola" })]);
+            .add(vec![json!({ "role": "user", "content": "hello" })]);
         agent.spend = 0.25;
         agent.save().unwrap();
         let id = agent.store.current_id().unwrap().to_string();
 
         let mut resumed = stored_agent(&dir);
         let history = resumed.resume(&id).unwrap();
-        assert_eq!(history, vec![Message::User("hola".to_string())]);
+        assert_eq!(history, vec![Message::User("hello".to_string())]);
         assert_eq!(resumed.budget().spend, 0.25);
         assert_eq!(resumed.context.messages().len(), 1);
         assert_eq!(resumed.resume("1").unwrap(), history);
@@ -685,7 +733,7 @@ mod tests {
         let mut agent = stored_agent(&dir);
         agent
             .context
-            .add(vec![json!({ "role": "user", "content": "hola" })]);
+            .add(vec![json!({ "role": "user", "content": "hello" })]);
         agent.save().unwrap();
         let id = agent.store.current_id().unwrap().to_string();
         agent.clear().unwrap();
@@ -700,13 +748,13 @@ mod tests {
     fn suggestions_are_parsed_from_the_reply() {
         assert_eq!(
             parse_suggestions(
-                "1. Me llamo Pepe\n2) Trabajo en light\n- Tengo 3 gatos\n\n* Prefiero respuestas cortas"
+                "1. My name is Pepe\n2) I work on light\n- I have 3 cats\n\n* I prefer short answers"
             ),
             [
-                "Me llamo Pepe",
-                "Trabajo en light",
-                "Tengo 3 gatos",
-                "Prefiero respuestas cortas"
+                "My name is Pepe",
+                "I work on light",
+                "I have 3 cats",
+                "I prefer short answers"
             ]
         );
         assert!(parse_suggestions(" NONE ").is_empty());
@@ -767,9 +815,60 @@ mod tests {
     }
 
     #[test]
+    fn web_tools_are_off_by_default_and_toggle_with_set_web() {
+        let mut agent = scripted(vec![]);
+        let names = |agent: &Agent<Scripted>| -> Vec<String> {
+            agent
+                .tools
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names(&agent), ["bash"]);
+        assert!(!agent.prompt().contains("Web tools are enabled"));
+        agent.set_web(true);
+        assert_eq!(names(&agent), ["bash", "websearch", "webfetch"]);
+        assert!(agent.prompt().contains("Web tools are enabled"));
+        agent.set_web(false);
+        assert_eq!(names(&agent), ["bash"]);
+        assert!(!agent.prompt().contains("Web tools are enabled"));
+    }
+
+    struct DenyUi;
+
+    impl Ui for DenyUi {
+        fn text_delta(&mut self, _delta: &str) {}
+        fn reasoning_delta(&mut self, _delta: &str) {}
+        fn tool_call(&mut self, _label: &str) {}
+        fn tool_output(&mut self, _output: &str) {}
+        fn approve(&mut self, _label: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn web_tools_ask_for_approval_and_unknown_when_disabled() {
+        let mut agent = scripted(vec![]);
+        agent.auto_yes = false;
+        let call = json!({
+            "id": "c1",
+            "function": { "name": "webfetch", "arguments": r#"{"url":"https://example.com"}"# }
+        });
+        assert_eq!(
+            agent.execute(&call, &mut DenyUi),
+            "Error: unknown tool webfetch"
+        );
+        agent.set_web(true);
+        assert_eq!(
+            agent.execute(&call, &mut DenyUi),
+            "The user rejected this command."
+        );
+    }
+
+    #[test]
     fn a_turn_without_tools_returns_the_reply() {
-        let mut agent = scripted(vec![text_reply("hola")]);
-        assert_eq!(agent.turn("buenas", &mut PlainUi).unwrap(), "hola");
+        let mut agent = scripted(vec![text_reply("hello")]);
+        assert_eq!(agent.turn("buenas", &mut PlainUi).unwrap(), "hello");
         assert_eq!(agent.context.messages().len(), 2);
     }
 
@@ -785,7 +884,7 @@ mod tests {
     #[test]
     fn a_failed_turn_leaves_no_trace_in_the_context() {
         let mut agent = scripted(vec![Err("boom".to_string())]);
-        assert!(agent.turn("hola", &mut PlainUi).is_err());
+        assert!(agent.turn("hello", &mut PlainUi).is_err());
         assert!(agent.context.is_empty());
     }
 
@@ -793,7 +892,7 @@ mod tests {
     fn a_cancelled_turn_is_recorded_as_cancelled() {
         let mut agent = scripted(Vec::new());
         agent.cancel_flag().store(true, Ordering::SeqCst);
-        let err = agent.turn("hola", &mut PlainUi).unwrap_err();
+        let err = agent.turn("hello", &mut PlainUi).unwrap_err();
         assert!(err.is::<Cancelled>());
         let messages = agent.context.messages();
         assert_eq!(messages.len(), 2);

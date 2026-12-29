@@ -23,6 +23,7 @@ mod text;
 mod tools;
 mod tui;
 mod ui;
+mod web;
 
 #[cfg(test)]
 mod testing;
@@ -45,6 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let auto_yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
     let plain = args.iter().any(|arg| arg == "--plain");
+    let web = args.iter().any(|arg| arg == "--web");
     let client = client::Client::load().unwrap_or_else(|err| {
         eprintln!("{err}");
         std::process::exit(1);
@@ -89,6 +91,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     agent.set_store(conversation::default_dir());
     agent.set_memory_file(memory::default_path());
     agent.set_mcp_config(mcp::config_path());
+    agent.set_web(web);
 
     if plain {
         run_plain(agent, info)?;
