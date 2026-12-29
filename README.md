@@ -2,10 +2,24 @@
 
 A minimal personal assistant harness for the terminal, written in Rust.
 
-- One built-in tool for the model: `bash`. Optionally, tools from MCP servers.
+- **A lazy agent.** At startup it loads only the system prompt, your memory, and one tool: `bash`. Skills and MCP servers stay off until you turn them on.
 - The model manages its own context with the `ctx` command: list, drop, and summarize message groups.
 - Visible budget on every turn: elapsed time, cost in USD, and context window usage.
 - Any OpenAI-compatible API: OpenRouter, or Ollama locally.
+
+## Lazy by default
+
+light starts small. What the model sees on the first turn is fixed and short:
+
+| Part | At startup | Turned on with |
+| --- | --- | --- |
+| System prompt | Loaded | Always on |
+| Memory (`memory.md`) | Loaded into the prompt | Always on (edit or `/memory`) |
+| `bash` tool | Available | Always on |
+| Skills | **Off**: their list is not in the prompt | `/skills on`, or `--skills` at startup |
+| MCP servers | **Off**: configured, not launched, no tools offered | `/mcp on`, or `/mcp <url>` |
+
+Optional features cost nothing until you ask for them. A skill that is off adds no tokens to the prompt. An MCP server that has never been turned on is not launched, and none of its tools are sent to the model. `/skills off` and `/mcp off` remove skills and tools from the model's view without restarting light; an MCP process that was already started stays alive until light exits.
 
 ## Usage
 

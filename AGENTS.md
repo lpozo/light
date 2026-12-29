@@ -6,7 +6,7 @@ Guide for coding agents working in this repository.
 
 `light` is a minimal personal assistant harness for the terminal, written in Rust.
 
-- A single tool for the model: `bash`.
+- A lazy agent: at startup the model gets only the system prompt, the user's memory, and one tool, `bash`. Skills and MCP servers are off until enabled (`/skills on`, `/mcp on`, or the `--skills` flag). Do not change this default without discussion; it keeps the context small.
 - Short system prompt (~200 words).
 - The model manages its own context through the `ctx` command.
 - Visible budget on every turn: elapsed time, cost in USD, and context window usage.
