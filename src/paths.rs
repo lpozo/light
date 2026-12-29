@@ -23,13 +23,15 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
 
 /// Options for a file only its owner can read: mode 0600 on Unix.
 pub fn private_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
         options.mode(0o600);
+        options
     }
-    options
+    #[cfg(not(unix))]
+    OpenOptions::new()
 }
 
 /// Creates a directory, with mode 0700 on Unix.

@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
+use std::env;
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -64,7 +66,10 @@ pub fn run_bash(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> String {
-    let mut child = match Command::new("bash")
+    let Some(program) = bash_program() else {
+        return "Git Bash was not found. Install Git for Windows to use the bash tool.".to_string();
+    };
+    let mut child = match Command::new(program)
         .arg("-c")
         .arg(command)
         .envs(env.iter().map(|(key, value)| (key, value)))
@@ -115,6 +120,24 @@ pub fn run_bash(
         .code()
         .map_or("signal".to_string(), |c| c.to_string());
     format!("{output}\n[exit {code}]").trim_start().to_string()
+}
+
+/// Windows ships a `bash.exe` that starts WSL, so the bash tool uses Git Bash from its install
+/// directories instead of whatever `bash` the PATH finds first.
+fn bash_program() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return Some(PathBuf::from("bash"));
+    }
+    let roots: Vec<PathBuf> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+        .chain(env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Programs")))
+        .collect();
+    roots
+        .into_iter()
+        .map(|root| root.join("Git").join("bin").join("bash.exe"))
+        .find(|path| path.is_file())
 }
 
 fn read_all<R: Read>(mut reader: R) -> String {
