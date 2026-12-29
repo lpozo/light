@@ -45,12 +45,12 @@ pub struct ProviderConfig {
 pub fn config_path() -> Option<PathBuf> {
     match env::var_os("LIGHT_PROVIDERS_CONFIG") {
         Some(path) => Some(PathBuf::from(path)),
-        None => paths::home_file(".config/light/providers.json"),
+        None => paths::config_file("providers.json"),
     }
 }
 
 pub fn state_path() -> Option<PathBuf> {
-    paths::home_file(".config/light/state.json")
+    paths::config_file("state.json")
 }
 
 pub fn load_providers(path: &Path) -> Result<Vec<ProviderConfig>, String> {

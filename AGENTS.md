@@ -51,7 +51,7 @@ tests/
   fixtures/    fake MCP server in Python for mcp.rs tests
 ```
 
-The model uses `ctx` through the session's `bin/ctx` script, which runs the binary itself with the `ctx` subcommand. The two processes communicate through files inside the session directory.
+The model uses `ctx` through the session's `bin/ctx`, a link to the binary (`ctx.exe` copy on Windows). The binary recognises it by the name it was started with. The two processes communicate through files inside the session directory.
 
 Add modules when needed; do not create modules ahead of time.
 
@@ -75,7 +75,7 @@ Environment variables:
 - `LIGHT_CTX_LIMIT`: context window size in tokens (default 200000).
 - `LIGHT_TUI`: TUI mode, `fullscreen` (default, alternate screen) or `inline` (the conversation stays in the terminal scrollback; no own scroll, search, or mouse capture).
 - `LIGHT_MCP_CONFIG`: path to the MCP servers JSON (default `~/.config/light/mcp.json`).
-- `LIGHT_SKILLS_DIRS`: global skill directories separated by `:` (default `~/.agents/skills`).
+- `LIGHT_SKILLS_DIRS`: global skill directories separated like `PATH` (default `~/.agents/skills`).
 
 The `mcp.rs` tests need `python3` in the PATH (they use `tests/fixtures/fake_mcp.py`).
 

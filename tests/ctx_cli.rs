@@ -106,3 +106,26 @@ fn budget_prints_the_stored_line() {
         "elapsed 3s · spend $0.0012"
     );
 }
+
+#[test]
+fn the_binary_works_when_it_is_called_ctx() {
+    let session = Session::new("as-ctx");
+    let bin = session.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let name = if cfg!(windows) { "ctx.exe" } else { "ctx" };
+    let copy = bin.join(name);
+    fs::copy(env!("CARGO_BIN_EXE_light"), &copy).unwrap();
+
+    let output = Command::new(&copy)
+        .arg("list")
+        .env("LIGHT_SESSION_DIR", &session.dir)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text.contains("no state available yet"), "{text}");
+}

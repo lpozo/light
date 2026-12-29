@@ -348,7 +348,7 @@ mod tests {
     use crate::mcp::{self, Mcp};
     use crate::memory;
     use crate::session::Session;
-    use crate::testing::temp_dir;
+    use crate::testing::{self, temp_dir};
     use crate::ui::PlainUi;
     use std::path::Path;
 
@@ -426,7 +426,7 @@ mod tests {
         assert!(
             text(mcp_command(
                 &mut agent,
-                &format!("add fake python3 {script}")
+                &format!("add fake {} {script}", testing::python())
             ))
             .contains("saved")
         );
@@ -436,7 +436,7 @@ mod tests {
         assert!(
             text(mcp_command(
                 &mut agent,
-                &format!("add fake python3 {script}")
+                &format!("add fake {} {script}", testing::python())
             ))
             .contains("already exists")
         );
@@ -449,7 +449,10 @@ mod tests {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_mcp.py");
         let mut agent = agent(&dir);
         agent.set_mcp_config(Some(dir.join("mcp.json")));
-        mcp_command(&mut agent, &format!("add fake python3 {script}"));
+        mcp_command(
+            &mut agent,
+            &format!("add fake {} {script}", testing::python()),
+        );
         assert!(text(mcp_command(&mut agent, "on nope")).contains("No MCP server"));
         assert!(text(mcp_command(&mut agent, "on fake")).contains("active"));
         assert_eq!(agent.mcp_counts().0, 1);
@@ -462,7 +465,7 @@ mod tests {
     fn mcp_add_without_a_config_file_is_refused() {
         let dir = temp_dir("dispatch-mcp-none");
         let mut agent = agent(&dir);
-        let reply = mcp_command(&mut agent, "add fake python3");
+        let reply = mcp_command(&mut agent, &format!("add fake {}", testing::python()));
         assert!(text(reply).contains("not saved"));
         assert!(agent.mcp_status().is_empty());
     }

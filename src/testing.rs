@@ -44,3 +44,8 @@ pub fn serve_once(
     });
     (format!("http://{addr}/test"), rx)
 }
+
+/// The interpreter that runs the fake MCP server: `python` on Windows, `python3` elsewhere.
+pub fn python() -> &'static str {
+    if cfg!(windows) { "python" } else { "python3" }
+}

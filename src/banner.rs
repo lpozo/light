@@ -1,4 +1,4 @@
-use std::env;
+use crate::paths;
 
 pub const MARK: [&str; 6] = [
     "  ╲  ││  ╱  ",
@@ -20,7 +20,12 @@ pub fn info(model: &str, has_providers: bool, dir: &str) -> Vec<String> {
     vec![
         format!("Light v{}", env!("CARGO_PKG_VERSION")),
         model_line,
-        shorten_home(dir, env::var("HOME").ok().as_deref()),
+        shorten_home(
+            dir,
+            paths::home_dir()
+                .map(|home| home.display().to_string())
+                .as_deref(),
+        ),
         "/help for commands".to_string(),
     ]
 }
