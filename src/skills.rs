@@ -553,7 +553,7 @@ mod tests {
             expand("/skill nope", &skills, &set(&[])),
             Some(Expanded::Error(_))
         ));
-        assert!(expand("hola", &skills, &set(&[])).is_none());
+        assert!(expand("hello", &skills, &set(&[])).is_none());
         assert!(expand("/skillsx", &skills, &set(&[])).is_none());
     }
 }

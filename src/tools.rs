@@ -139,8 +139,8 @@ mod tests {
 
     #[test]
     fn captures_stdout_and_exit_code() {
-        let out = run_bash("echo hola", &[], TIMEOUT, &NO_CANCEL);
-        assert!(out.starts_with("hola"));
+        let out = run_bash("echo hello", &[], TIMEOUT, &NO_CANCEL);
+        assert!(out.starts_with("hello"));
         assert!(out.ends_with("[exit 0]"));
     }
 

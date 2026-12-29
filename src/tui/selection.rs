@@ -210,10 +210,10 @@ mod tests {
 
     #[test]
     fn highlight_marks_only_the_selected_columns() {
-        let line = highlight(Line::from("hola mundo"), 5, 10);
+        let line = highlight(Line::from("hello world"), 6, 11);
         assert_eq!(line.spans.len(), 2);
-        assert_eq!(line.spans[0].content, "hola ");
-        assert_eq!(line.spans[1].content, "mundo");
+        assert_eq!(line.spans[0].content, "hello ");
+        assert_eq!(line.spans[1].content, "world");
         assert!(
             line.spans[1]
                 .style

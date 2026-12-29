@@ -220,6 +220,6 @@ mod tests {
     #[test]
     fn unknown_slash_commands_are_reported_and_plain_text_is_not_a_command() {
         assert_eq!(parse("/exti"), Some(Command::Unknown("/exti".to_string())));
-        assert_eq!(parse("hola"), None);
+        assert_eq!(parse("hello"), None);
     }
 }

@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn stops_reading_when_cancelled() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\n";
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
         let cancel = AtomicBool::new(true);
         let result = read_stream(sse.as_bytes(), &cancel, &mut |_| {});
         assert!(result.is_err_and(|err| err.is::<Cancelled>()));
@@ -213,14 +213,14 @@ mod tests {
 
     #[test]
     fn emits_text_deltas_and_builds_the_message() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hola\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\", mundo\"}}]}\n\n\
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\", world\"}}]}\n\n\
                    data: {\"choices\":[],\"usage\":{\"cost\":0.002}}\n\n\
                    data: [DONE]\n\n";
         let (result, deltas) = parse(sse);
         let reply = result.unwrap();
-        assert_eq!(deltas, ["Hola", ", mundo"]);
-        assert_eq!(reply.message["content"], "Hola, mundo");
+        assert_eq!(deltas, ["Hello", ", world"]);
+        assert_eq!(reply.message["content"], "Hello, world");
         assert!(reply.message.get("tool_calls").is_none());
         assert_eq!(reply.cost, 0.002);
     }
@@ -258,23 +258,23 @@ mod tests {
 
     #[test]
     fn the_reasoning_field_is_kept_apart_from_the_answer() {
-        let sse = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"pienso\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\"Hola\"}}]}\n\n\
+        let sse = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n\
                    data: [DONE]\n\n";
         let (result, deltas) = tagged(sse);
         assert_eq!(
             deltas,
-            [(true, "pienso".to_string()), (false, "Hola".to_string())]
+            [(true, "thinking".to_string()), (false, "Hello".to_string())]
         );
-        assert_eq!(result.unwrap().message["content"], "Hola");
+        assert_eq!(result.unwrap().message["content"], "Hello");
     }
 
     #[test]
     fn think_tags_in_the_content_are_routed_even_when_split_across_chunks() {
         let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"<thi\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\"nk>pien\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\"so</th\"}}]}\n\n\
-                   data: {\"choices\":[{\"delta\":{\"content\":\"ink>Hola\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\"nk>thin\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\"king</th\"}}]}\n\n\
+                   data: {\"choices\":[{\"delta\":{\"content\":\"ink>Hello\"}}]}\n\n\
                    data: [DONE]\n\n";
         let (result, deltas) = tagged(sse);
         let reasoning: String = deltas
@@ -287,9 +287,9 @@ mod tests {
             .filter(|(is_reasoning, _)| !*is_reasoning)
             .map(|(_, text)| text.as_str())
             .collect();
-        assert_eq!(reasoning, "pienso");
-        assert_eq!(answer, "Hola");
-        assert_eq!(result.unwrap().message["content"], "Hola");
+        assert_eq!(reasoning, "thinking");
+        assert_eq!(answer, "Hello");
+        assert_eq!(result.unwrap().message["content"], "Hello");
     }
 
     #[test]

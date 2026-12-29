@@ -260,7 +260,7 @@ mod tests {
     fn events_round_trip_through_the_file() {
         let dir = temp_dir("roundtrip");
         let events = vec![
-            user("hola"),
+            user("hello"),
             Event::Budget {
                 spend: 0.5,
                 elapsed_secs: 12,
