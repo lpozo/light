@@ -264,6 +264,15 @@ cargo fmt
 
 The `mcp.rs` tests need `python3` in the PATH.
 
+The pre-commit hook in `.githooks/pre-commit` runs `cargo fmt --check`, `cargo clippy` (with `unsafe_code` forbidden), and `cargo deny check` (advisories, licenses, bans, sources). It needs `cargo-deny`, and it runs only once per clone:
+
+```sh
+cargo install cargo-deny --locked
+git config core.hooksPath .githooks
+```
+
+The hook does not run the tests; run `cargo test` before committing.
+
 ## Limitations
 
 - No sandbox: commands run with the user's permissions. Keep confirmation on.

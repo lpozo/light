@@ -64,6 +64,7 @@ cargo run -- --yes     # start without confirmation for bash
 cargo test             # unit tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt
+cargo deny check         # advisories, licenses, bans, sources (deny.toml)
 ```
 
 Environment variables:
@@ -83,7 +84,7 @@ The `mcp.rs` tests need `python3` in the PATH (they use `tests/fixtures/fake_mcp
 - Errors: `Result<T, Box<dyn std::error::Error>>`. Do not introduce `anyhow` or `thiserror` without a reason.
 - Minimal dependencies. Any new crate must be justified in the commit message.
 - Do not add comments unless they explain something non-obvious in the code.
-- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` must pass.
+- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` must pass. The pre-commit hook (`.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`) runs fmt, clippy, and `cargo deny check`; it does not run the tests, and it must never be bypassed with `--no-verify` without confirmation.
 - Before writing code that uses an external crate, check its current documentation (Context7).
 
 ## Git
