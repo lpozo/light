@@ -379,7 +379,7 @@ fn renders_status_bar_and_hints() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(screen.contains("light · test"));
+    assert!(screen.contains("Light · test"));
     assert!(!screen.contains("Enter send"));
     assert!(screen.contains("hello"));
 }
@@ -533,7 +533,7 @@ fn the_startup_banner_shows_the_mark_and_the_version_before_any_message() {
         .map(|cell| cell.symbol())
         .collect();
     assert!(screen.contains(banner::MARK[0]), "{screen}");
-    assert!(screen.contains("light v"), "{screen}");
+    assert!(screen.contains("Light v"), "{screen}");
     assert!(screen.contains("/help for commands"), "{screen}");
 }
 

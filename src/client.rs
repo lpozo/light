@@ -152,7 +152,7 @@ impl Client {
         }
         if let Some(var) = missing {
             message.push_str(&format!(
-                " Set {var} in your shell and restart light to use it."
+                " Set {var} in your shell and restart Light to use it."
             ));
         }
         Ok(message)

@@ -18,7 +18,7 @@ pub fn info(model: &str, has_providers: bool, dir: &str) -> Vec<String> {
         "no providers: add one with /provider".to_string()
     };
     vec![
-        format!("light v{}", env!("CARGO_PKG_VERSION")),
+        format!("Light v{}", env!("CARGO_PKG_VERSION")),
         model_line,
         shorten_home(dir, env::var("HOME").ok().as_deref()),
         "/help for commands".to_string(),
@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn info_starts_with_the_version_and_the_model() {
         let lines = info("qwen3", true, "/tmp/project");
-        assert!(lines[0].starts_with("light v"));
+        assert!(lines[0].starts_with("Light v"));
         assert_eq!(lines[1], "model: qwen3");
         assert_eq!(lines[2], "/tmp/project");
     }

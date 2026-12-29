@@ -378,10 +378,10 @@ mod tests {
         let mut agent = agent(&dir);
         assert!(text(memory_command(&mut agent, "")).contains("No saved memories"));
         memory_command(&mut agent, "add My name is Pepe");
-        memory_command(&mut agent, "add I work on light");
-        assert!(text(memory_command(&mut agent, "list")).contains("I work on light"));
+        memory_command(&mut agent, "add I work on Light");
+        assert!(text(memory_command(&mut agent, "list")).contains("I work on Light"));
         assert!(text(memory_command(&mut agent, "del 1")).contains("My name is Pepe"));
-        assert_eq!(agent.memory().facts(), ["I work on light"]);
+        assert_eq!(agent.memory().facts(), ["I work on Light"]);
         assert!(text(memory_command(&mut agent, "del 9")).contains("no memory"));
         assert!(text(memory_command(&mut agent, "clear all")).starts_with("Usage"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -395,14 +395,14 @@ mod tests {
         assert!(text(memory_command(&mut agent, "accept 1")).contains("No pending suggestions"));
         agent.memory_mut().set_suggestions(vec![
             "My name is Pepe".to_string(),
-            "I work on light".to_string(),
+            "I work on Light".to_string(),
         ]);
         assert!(text(memory_command(&mut agent, "accept 3")).contains("\"3\""));
         assert_eq!(
             text(memory_command(&mut agent, "accept 2 2")),
             "1 memory/memories added."
         );
-        assert_eq!(memory::load(&path).unwrap(), ["I work on light"]);
+        assert_eq!(memory::load(&path).unwrap(), ["I work on Light"]);
         assert!(agent.memory().suggestions().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }

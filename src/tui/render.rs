@@ -83,7 +83,7 @@ impl App {
         let filled = ((percent / 100.0) * 10.0).round().clamp(0.0, 10.0) as usize;
         let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
         let text = format!(
-            " {indicator} light · {} · {}s · ${:.4} · ctx {bar} {percent:.1}% · MCP {}/{}",
+            " {indicator} Light · {} · {}s · ${:.4} · ctx {bar} {percent:.1}% · MCP {}/{}",
             self.info.model,
             self.budget.elapsed_secs,
             self.budget.spend,

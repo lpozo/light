@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const SYSTEM_PROMPT: &str = "You are light, a personal assistant running in the user's terminal. \
+const SYSTEM_PROMPT: &str = "You are Light, a personal assistant running in the user's terminal. \
 Your main tool is bash, which runs shell commands on the user's machine. Use it to read and write \
 files, search, run programs and inspect the system. Work in small steps: run one command, read the \
 result, then decide the next step. Reply to the user in their language.
@@ -638,7 +638,7 @@ mod tests {
             Mcp::default(),
             vec![],
         );
-        assert!(agent.prompt().starts_with("You are light, "));
+        assert!(agent.prompt().starts_with("You are Light, "));
     }
 
     #[test]
@@ -748,11 +748,11 @@ mod tests {
     fn suggestions_are_parsed_from_the_reply() {
         assert_eq!(
             parse_suggestions(
-                "1. My name is Pepe\n2) I work on light\n- I have 3 cats\n\n* I prefer short answers"
+                "1. My name is Pepe\n2) I work on Light\n- I have 3 cats\n\n* I prefer short answers"
             ),
             [
                 "My name is Pepe",
-                "I work on light",
+                "I work on Light",
                 "I have 3 cats",
                 "I prefer short answers"
             ]
