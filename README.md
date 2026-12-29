@@ -280,3 +280,7 @@ The hook does not run the tests; run `cargo test` before committing.
 - Token counting is an approximation.
 - Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP or web tool call already sent: that call finishes (web calls time out after 20s) and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
 - While the model is thinking before its first token, cancellation takes effect as soon as the next chunk arrives.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
