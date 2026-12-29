@@ -4,9 +4,8 @@ use crate::text;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::error::Error;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -111,17 +110,13 @@ fn file_path(dir: &Path, id: &str) -> io::Result<PathBuf> {
 
 pub fn append(dir: &Path, id: &str, events: &[Event]) -> io::Result<()> {
     let path = file_path(dir, id)?;
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    paths::create_private_dir(dir)?;
     let mut text = String::new();
     for event in events {
         text.push_str(&serde_json::to_string(event)?);
         text.push('\n');
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = paths::private_file().create(true).append(true).open(path)?;
     file.write_all(text.as_bytes())
 }
 

@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,8 +35,17 @@ impl Session {
         let script = bin.join("ctx");
         let exe = env::current_exe()?;
         let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
-        fs::write(&script, format!("#!/bin/sh\nexec {quoted} ctx \"$@\"\n"))?;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+        let target = if cfg!(windows) {
+            format!("\"$(cygpath -u {quoted})\"")
+        } else {
+            quoted
+        };
+        fs::write(&script, format!("#!/bin/sh\nexec {target} ctx \"$@\"\n"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+        }
 
         Ok(Self { dir })
     }
@@ -47,12 +55,13 @@ impl Session {
     }
 
     pub fn env(&self) -> Vec<(String, String)> {
-        let path = env::var("PATH").unwrap_or_default();
+        let mut dirs = vec![self.dir.join("bin")];
+        if let Some(path) = env::var_os("PATH") {
+            dirs.extend(env::split_paths(&path));
+        }
+        let path = env::join_paths(dirs).unwrap_or_default();
         vec![
-            (
-                "PATH".to_string(),
-                format!("{}:{path}", self.dir.join("bin").display()),
-            ),
+            ("PATH".to_string(), path.to_string_lossy().into_owned()),
             (
                 "LIGHT_SESSION_DIR".to_string(),
                 self.dir.display().to_string(),
@@ -106,5 +115,19 @@ mod tests {
         assert!(dir.join("bin/ctx").exists());
         drop(session);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn the_session_bin_comes_first_on_path() {
+        let session = Session::create().unwrap();
+        let path = session
+            .env()
+            .into_iter()
+            .find(|(key, _)| key == "PATH")
+            .unwrap()
+            .1;
+        let first = env::split_paths(&path).next().unwrap();
+        assert_eq!(first, session.dir().join("bin"));
+        let _ = fs::remove_dir_all(session.dir());
     }
 }

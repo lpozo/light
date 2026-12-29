@@ -1,7 +1,6 @@
 use crate::paths;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn default_path() -> Option<PathBuf> {
@@ -124,7 +123,7 @@ pub fn remove(path: &Path, number: usize) -> io::Result<String> {
 
 fn write(path: &Path, facts: &[String]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        paths::create_private_dir(dir)?;
     }
     let mut text = String::new();
     for fact in facts {
@@ -132,11 +131,10 @@ fn write(path: &Path, facts: &[String]) -> io::Result<()> {
         text.push_str(fact);
         text.push('\n');
     }
-    let mut file = OpenOptions::new()
+    let mut file = paths::private_file()
         .create(true)
         .write(true)
         .truncate(true)
-        .mode(0o600)
         .open(path)?;
     file.write_all(text.as_bytes())
 }
