@@ -2,9 +2,9 @@
 
 Guide for coding agents working in this repository.
 
-## What light is
+## What Light is
 
-`light` is a minimal personal assistant harness for the terminal, written in Rust.
+Light is a minimal personal assistant harness for the terminal, written in Rust.
 
 - A lazy agent: at startup the model gets only the system prompt, the user's memory, and one tool, `bash`. Skills, MCP servers and web tools (`websearch`, `webfetch`) are off until enabled (`/skills on`, `/mcp on`, `/web on`, or the `--skills` and `--web` flags). Do not change this default without discussion; it keeps the context small.
 - Short system prompt (~200 words).
@@ -68,7 +68,7 @@ cargo fmt
 
 Environment variables:
 
-- Providers: `~/.config/light/providers.json` (or `LIGHT_PROVIDERS_CONFIG`), written from the `/provider` form. The key is read from the variable named in `api_key_env` and is never stored by light; no provider is assumed.
+- Providers: `~/.config/light/providers.json` (or `LIGHT_PROVIDERS_CONFIG`), written from the `/provider` form. The key is read from the variable named in `api_key_env` and is never stored by Light; no provider is assumed.
 - Last selected provider and model: `~/.config/light/state.json`, used on startup.
 - `LIGHT_CTX_LIMIT`: context window size in tokens (default 200000).
 - `LIGHT_TUI`: TUI mode, `fullscreen` (default, alternate screen) or `inline` (the conversation stays in the terminal scrollback; no own scroll, search, or mouse capture).

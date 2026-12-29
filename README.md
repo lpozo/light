@@ -1,4 +1,4 @@
-# light
+# Light
 
 A minimal personal assistant harness for the terminal, written in Rust.
 
@@ -9,7 +9,7 @@ A minimal personal assistant harness for the terminal, written in Rust.
 
 ## Lazy by default
 
-light starts small. What the model sees on the first turn is fixed and short:
+Light starts small. What the model sees on the first turn is fixed and short:
 
 | Part | At startup | Turned on with |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ light starts small. What the model sees on the first turn is fixed and short:
 | MCP servers | **Off**: configured, not launched, no tools offered | `/mcp on`, or `/mcp <url>` |
 | Web tools | **Off**: `websearch` and `webfetch` are not offered | `/web on`, or `--web` at startup |
 
-Optional features cost nothing until you ask for them. A skill that is off adds no tokens to the prompt. An MCP server that has never been turned on is not launched, and none of its tools are sent to the model. `/skills off` and `/mcp off` remove skills and tools from the model's view without restarting light; an MCP process that was already started stays alive until light exits.
+Optional features cost nothing until you ask for them. A skill that is off adds no tokens to the prompt. An MCP server that has never been turned on is not launched, and none of its tools are sent to the model. `/skills off` and `/mcp off` remove skills and tools from the model's view without restarting Light; an MCP process that was already started stays alive until Light exits.
 
 ## Usage
 
@@ -35,7 +35,7 @@ cargo run -- --web              # start with websearch and webfetch enabled
 
 ### Providers
 
-`light` assumes no provider. You add them from the TUI with `/provider`; if none exists, the form opens automatically on startup. Each one is saved in `~/.config/light/providers.json`:
+Light assumes no provider. You add them from the TUI with `/provider`; if none exists, the form opens automatically on startup. Each one is saved in `~/.config/light/providers.json`:
 
 ```json
 {
@@ -57,7 +57,7 @@ The form has four fields:
 - `Model`: model used when selecting this provider.
 - `Key variable` (optional): name of the environment variable holding the key, for example `OPENROUTER_API_KEY`.
 
-The key is never written by `light`. The form only asks for the variable name and warns if it is not defined. Export it in your shell (`export OPENROUTER_API_KEY=...`) and restart `light`. A provider whose variable is missing appears in `/model` with the reason.
+The key is never written by Light. The form only asks for the variable name and warns if it is not defined. Export it in your shell (`export OPENROUTER_API_KEY=...`) and restart `light`. A provider whose variable is missing appears in `/model` with the reason.
 
 On startup it uses the last provider and model you selected, saved in `~/.config/light/state.json`. If none is set, it uses the first provider in the file, in alphabetical order. With `--plain` there is no form: `/provider` shows where the file is.
 
@@ -76,7 +76,7 @@ On startup it uses the last provider and model you selected, saved in `~/.config
 
 The TUI has the transcript (top), the message composer, and a status bar (model, elapsed time, cost, context usage, MCP servers, and a working indicator). Below the bar, a line appears only when there is something to show: your scroll position or the active search. Shortcuts are listed with `/help`.
 
-On startup, the transcript begins with a header: the light mark, version, model, working directory, and help. Ctrl+L and `/clear` clear it along with the rest of the screen.
+On startup, the transcript begins with a header: the Light mark, version, model, working directory, and help. Ctrl+L and `/clear` clear it along with the rest of the screen.
 
 With `LIGHT_TUI=inline` the TUI does not take over the screen: it is drawn at the bottom, finished messages are written to the terminal scrollback (with its native scroll and search), and there is no own scroll, search, or mouse capture. Ctrl+L, `/clear`, and `/new` clear only what is visible.
 
@@ -105,7 +105,7 @@ Tool output is shown collapsed (five lines) until you press `Ctrl+O`.
 
 If the model sends its reasoning (in the `reasoning` / `reasoning_content` stream field, or inside `<think>` tags in the content), it appears as a collapsed line "reasoning · N lines"; `Ctrl+T` expands it. Reasoning is not saved in the conversation and does not appear in `--plain`. With `LIGHT_TUI=inline` it is written to the scrollback when finished, so `Ctrl+T` only affects what has not been written yet.
 
-You can copy text from the transcript by dragging the mouse over it: releasing the button copies it to the clipboard (`pbcopy` on macOS, `wl-copy` or `xclip` on Linux). Lines wrapped by the terminal width are joined when copied, so a command comes out intact. Because light captures the mouse in fullscreen, native terminal selection does not work there; it does work with `LIGHT_TUI=inline`.
+You can copy text from the transcript by dragging the mouse over it: releasing the button copies it to the clipboard (`pbcopy` on macOS, `wl-copy` or `xclip` on Linux). Lines wrapped by the terminal width are joined when copied, so a command comes out intact. Because Light captures the mouse in fullscreen, native terminal selection does not work there; it does work with `LIGHT_TUI=inline`.
 
 Commands:
 
@@ -126,7 +126,7 @@ Typing `/` opens the command list and filters it as you type. `Tab` completes th
 - `/skill <name> [task]`: applies a specific skill to the given task, whether or not it is enabled for the model.
 - `/mcp`: lists MCP servers and their status: `active` (the model sees its tools) or `inactive` (configured but not offered to the model; not launched until `/mcp on`).
 - `/mcp on [name...]`: launches and enables servers for the model during the session. With no names enables all.
-- `/mcp off [name...]`: stops offering their tools to the model. With no names disables all. The process stays alive until `light` exits.
+- `/mcp off [name...]`: stops offering their tools to the model. With no names disables all. The process stays alive until Light exits.
 - `/mcp <url> [--token-env VAR]`: adds a remote MCP server (Streamable HTTP) and connects to it. The name comes from the host. If the server requires authentication, pass the environment variable holding the token; the token itself is not saved, only the variable name.
 - `/mcp add <name> <command> [args...]`: saves a server in `mcp.json` as inactive (does not support quotes or environment variables). Enable it afterwards with `/mcp on <name>`.
 - `/web`: shows whether the web tools are active.
@@ -140,12 +140,12 @@ With `--plain` a line-based REPL is used, with the same confirmations and comman
 ## How it works
 
 1. Each user message is sent to the model along with the `bash` tool, plus `websearch` and `webfetch` when web tools are enabled.
-2. If the model asks to run a command, `light` shows it and asks for confirmation (dialog in the TUI, `[y/N]` with `--plain`). `ctx ...` commands are approved automatically.
+2. If the model asks to run a command, Light shows it and asks for confirmation (dialog in the TUI, `[y/N]` with `--plain`). `ctx ...` commands are approved automatically.
 3. The result (stdout, stderr, and exit code) goes back to the model, which continues until it answers without a tool or reaches 30 steps.
 
 ### MCP servers
 
-`light` can connect to [MCP](https://modelcontextprotocol.io) servers over stdio. Create `~/.config/light/mcp.json` with the same format other clients use:
+Light can connect to [MCP](https://modelcontextprotocol.io) servers over stdio. Create `~/.config/light/mcp.json` with the same format other clients use:
 
 ```json
 {
@@ -159,7 +159,7 @@ With `--plain` a line-based REPL is used, with the same confirmations and comman
 }
 ```
 
-On startup no server is launched: all start inactive, just as skills start disabled. With `/mcp on <name>` `light` launches that server, negotiates the protocol (revision `2025-11-25`), and lists its tools; with `/mcp off <name>` they stop being offered to the model. Each tool is exposed as `mcp__<server>__<tool>`. Remote servers use the Streamable HTTP transport: they are configured with `"url"` (and `"token_env"` if they need a token) instead of `command`, and `/mcp <url>` writes the entry for you. Calls follow the same confirmation as `bash` (`[y/N]`, or none with `--yes`).
+On startup no server is launched: all start inactive, just as skills start disabled. With `/mcp on <name>` Light launches that server, negotiates the protocol (revision `2025-11-25`), and lists its tools; with `/mcp off <name>` they stop being offered to the model. Each tool is exposed as `mcp__<server>__<tool>`. Remote servers use the Streamable HTTP transport: they are configured with `"url"` (and `"token_env"` if they need a token) instead of `command`, and `/mcp <url>` writes the entry for you. Calls follow the same confirmation as `bash` (`[y/N]`, or none with `--yes`).
 
 - If a server fails to start or does not respond, a warning is shown and the rest keeps working.
 - Only text results are used. Images and resources are not passed to the model.
@@ -167,7 +167,7 @@ On startup no server is launched: all start inactive, just as skills start disab
 
 ### Skills
 
-A skill is a directory with a `SKILL.md` that has `name` and `description` frontmatter. `light` reads them from two places:
+A skill is a directory with a `SKILL.md` that has `name` and `description` frontmatter. Light reads them from two places:
 
 - **Local:** `./.agents/skills` in the directory from which you launch `light`. These are project skills.
 - **Global:** `~/.agents/skills`, or the directories in `LIGHT_SKILLS_DIRS`.
@@ -184,7 +184,7 @@ There is no new tool: skills use the same `bash`, so command confirmation still 
 
 ### Web tools
 
-Web tools are **off by default**, like skills and MCP servers. Enable them with `/web on` or `--web` at startup; `/web off` removes them from the model's view without restarting `light`. When active, they add two tools next to `bash`:
+Web tools are **off by default**, like skills and MCP servers. Enable them with `/web on` or `--web` at startup; `/web off` removes them from the model's view without restarting Light. When active, they add two tools next to `bash`:
 
 - `websearch`: searches the web with the Brave Search API and returns titles, URLs and snippets (up to 8 results).
 - `webfetch`: fetches an `http` or `https` URL and returns the page as plain text. HTML is converted to readable text; long pages, non-HTML responses and response bytes are capped, and local or metadata addresses are rejected.
@@ -214,7 +214,7 @@ Operations are queued and applied before the next call to the model.
 
 ### Budget
 
-At the end of each response, `light` shows a line like:
+At the end of each response, Light shows a line like:
 
 ```
 [elapsed 42s · spend $0.0031 · context 3200/200000 tokens (1.6%)]
@@ -232,8 +232,8 @@ Each conversation is saved in `~/.local/share/light/conversations/<id>.jsonl`, o
 
 - The directory has permissions `0700` and files `0600`, because they contain what you typed and command outputs (which may include sensitive data).
 - A conversation is created with its first message; no file is created for an empty session.
-- `/resume` rebuilds the context by replaying the file, so the model remembers the conversation, even after light is closed. Accumulated elapsed time and spend are restored.
-- Changes are written at the end of each turn, on compaction, and on `/clear`. If light is closed mid-turn, that turn is lost.
+- `/resume` rebuilds the context by replaying the file, so the model remembers the conversation, even after Light is closed. Accumulated elapsed time and spend are restored.
+- Changes are written at the end of each turn, on compaction, and on `/clear`. If Light is closed mid-turn, that turn is lost.
 - With `--plain`, `/resume` prints the transcript instead of drawing it.
 
 ### Memory
@@ -241,7 +241,7 @@ Each conversation is saved in `~/.local/share/light/conversations/<id>.jsonl`, o
 Memories are facts you want the model to keep in mind at all times: who you are, what you work on, how you prefer replies. They are saved in `~/.config/light/memory.md`, one memory per line:
 
 ```
-- My name is Pepe and I work on light
+- My name is Pepe and I work on Light
 - I prefer short replies
 ```
 
@@ -267,7 +267,7 @@ The `mcp.rs` tests need `python3` in the PATH.
 ## Limitations
 
 - No sandbox: commands run with the user's permissions. Keep confirmation on.
-- Saved conversations cannot be deleted from within light: remove the files in `~/.local/share/light/conversations/` by hand.
+- Saved conversations cannot be deleted from within Light: remove the files in `~/.local/share/light/conversations/` by hand.
 - Token counting is an approximation.
 - Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP or web tool call already sent: that call finishes (web calls time out after 20s) and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
 - While the model is thinking before its first token, cancellation takes effect as soon as the next chunk arrives.

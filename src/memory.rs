@@ -170,25 +170,25 @@ mod tests {
     #[test]
     fn facts_are_added_listed_and_removed_by_number() {
         let path = temp_file("crud");
-        add(&path, "  Me llamo Pepe  ").unwrap();
-        add(&path, "Trabajo en light").unwrap();
-        add(&path, "Prefiero respuestas cortas").unwrap();
+        add(&path, "  My name is Pepe  ").unwrap();
+        add(&path, "I work on Light").unwrap();
+        add(&path, "I prefer short answers").unwrap();
         assert_eq!(
             load(&path).unwrap(),
             [
-                "Me llamo Pepe",
-                "Trabajo en light",
-                "Prefiero respuestas cortas"
+                "My name is Pepe",
+                "I work on Light",
+                "I prefer short answers"
             ]
         );
-        assert_eq!(remove(&path, 2).unwrap(), "Trabajo en light");
+        assert_eq!(remove(&path, 2).unwrap(), "I work on Light");
         assert_eq!(
             load(&path).unwrap(),
-            ["Me llamo Pepe", "Prefiero respuestas cortas"]
+            ["My name is Pepe", "I prefer short answers"]
         );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "- Me llamo Pepe\n- Prefiero respuestas cortas\n"
+            "- My name is Pepe\n- I prefer short answers\n"
         );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
