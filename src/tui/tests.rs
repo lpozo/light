@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::ProviderModels;
 use ratatui::crossterm::event::MouseEvent;
 use std::env;
 use std::fs;
@@ -558,4 +559,59 @@ fn reasoning_stays_collapsed_until_ctrl_t_shows_it() {
     assert!(expanded.contains("first idea"), "{expanded}");
     assert!(expanded.contains("second idea"), "{expanded}");
     assert!(expanded.contains("Answer"), "{expanded}");
+}
+
+fn models_catalog() -> Catalog {
+    Catalog {
+        providers: vec![
+            ProviderModels {
+                name: "a".to_string(),
+                models: Ok(vec!["m1".to_string(), "m2".to_string()]),
+            },
+            ProviderModels {
+                name: "b".to_string(),
+                models: Ok(vec!["x".to_string()]),
+            },
+        ],
+        active: Choice {
+            provider: "b".to_string(),
+            model: "x".to_string(),
+        },
+    }
+}
+
+#[test]
+fn the_model_picker_selects_the_highlighted_model_on_enter() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    match requests.try_recv() {
+        Ok(Action::SelectModel { provider, model }) => {
+            assert_eq!((provider.as_str(), model.as_str()), ("a", "m2"));
+        }
+        _ => panic!("expected a model selection"),
+    }
+}
+
+#[test]
+fn escape_closes_the_model_picker_without_selecting() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn typing_filters_the_model_picker_and_enter_with_no_match_selects_nothing() {
+    let (mut app, requests, _events) = app();
+    app.picker = Some(Picker::new(models_catalog()));
+    type_text(&mut app, "a/");
+    assert_eq!(app.picker.as_ref().unwrap().visible().len(), 2);
+    type_text(&mut app, "zz");
+    press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(app.picker.is_none());
+    assert!(requests.try_recv().is_err());
 }

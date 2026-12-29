@@ -155,6 +155,64 @@ impl App {
 mod tests {
     use super::*;
     use crate::models::{Catalog, ProviderModels};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn two_providers() -> Catalog {
+        Catalog {
+            providers: vec![
+                ProviderModels {
+                    name: "ollama".to_string(),
+                    models: Ok(vec!["qwen3.5:latest".to_string()]),
+                },
+                ProviderModels {
+                    name: "openrouter".to_string(),
+                    models: Ok(vec![
+                        "anthropic/haiku".to_string(),
+                        "anthropic/sonnet".to_string(),
+                    ]),
+                },
+            ],
+            active: Choice {
+                provider: "openrouter".to_string(),
+                model: "anthropic/haiku".to_string(),
+            },
+        }
+    }
+
+    fn screen(picker: &Picker) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(70, 10)).unwrap();
+        terminal
+            .draw(|frame| render_picker(frame, frame.area(), picker))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn the_picker_starts_on_the_active_model() {
+        let picker = Picker::new(two_providers());
+        assert_eq!(picker.selected().unwrap().model, "anthropic/haiku");
+    }
+
+    #[test]
+    fn the_picker_marks_the_active_model_and_says_when_nothing_matches() {
+        let mut picker = Picker::new(two_providers());
+        let listed = screen(&picker);
+        assert!(listed.contains("* openrouter"), "{listed}");
+        assert!(listed.contains("anthropic/sonnet"), "{listed}");
+        for c in "zzz".chars() {
+            picker.type_char(c);
+        }
+        assert!(screen(&picker).contains("no matches"));
+        assert!(picker.selected().is_none());
+    }
+
     #[test]
     fn picker_moves_filters_and_selects() {
         let choice = |provider: &str, model: &str| Choice {
