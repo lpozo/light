@@ -708,3 +708,12 @@ fn skills_without_any_installed_says_so_without_asking_the_agent() {
     assert!(rendered(&app).contains("No skills"));
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn typing_a_slash_lists_the_matching_commands_above_the_composer() {
+    let (mut app, _requests, _events) = app();
+    type_text(&mut app, "/mo");
+    let screen = rendered(&app);
+    assert!(screen.contains(" comandos "), "{screen}");
+    assert!(screen.contains("/model"), "{screen}");
+}
