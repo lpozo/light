@@ -109,22 +109,7 @@ Type `/` to filter the command list. `Tab` completes the highlighted command.
 
 When the model wants to run a command, a dialog asks for approval: `y` accepts, `n` or `Esc` rejects. A rejection is reported back to the model.
 
-Dragging the mouse over the transcript copies the text to the clipboard. In fullscreen mode Light captures the mouse, so the terminal's own selection does not work; use `LIGHT_TUI=inline` for that.
-
-With `LIGHT_TUI=inline`, Light draws at the bottom of the terminal and writes finished messages to the scrollback. You get the terminal's scroll and search, but not Light's own scroll, search, or mouse support.
-
-## Environment variables
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `LIGHT_PROVIDERS_CONFIG` | `~/.config/light/providers.json` | Providers file. |
-| `LIGHT_CTX_LIMIT` | `200000` | Context window size in tokens, for the budget percentage. |
-| `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | MCP servers file. |
-| `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated like `PATH`. |
-| `LIGHT_WEB_CONFIG` | `~/.config/light/web.json` | Web tools file. |
-| `LIGHT_TUI` | `fullscreen` | `fullscreen` or `inline`. |
-
-On Windows, configuration and conversations live in `%APPDATA%\light`.
+Dragging the mouse over the transcript copies the text to the clipboard. Light captures the mouse, so the terminal's own selection does not work.
 
 ## How it works
 
@@ -179,7 +164,7 @@ Each response ends with a line like:
 [elapsed 42s · spend $0.0031 · context 3200/200000 tokens (1.6%)]
 ```
 
-The cost comes from OpenRouter's `usage.cost` (it is 0 with Ollama). Context usage is an estimate of about 4 characters per token. The budget is informational; it never stops the agent.
+The cost comes from OpenRouter's `usage.cost` (it is 0 with Ollama). Context usage is an estimate of about 4 characters per token, against a window of 200000 tokens by default; set `LIGHT_CTX_LIMIT` to change it. The budget is informational; it never stops the agent.
 
 ## Context management
 
@@ -196,7 +181,7 @@ Changes apply before the next model call.
 
 - **Sessions** are temporary working directories, removed on exit and on `/new`.
 - **Conversations** are saved in `~/.local/share/light/conversations/<id>.jsonl`. Each file is append-only, and `/resume` replays it so the model gets the same context back. A conversation is created with its first message. Changes are saved at the end of each turn; if Light closes mid-turn, that turn is lost.
-- On Unix, the directory is `0700` and the files are `0600`, because they hold your messages and command output.
+- On Unix, the directory is `0700` and the files are `0600`, because they hold your messages and command output. On Windows, conversations and configuration live in `%APPDATA%\light`.
 
 ## Memory
 
