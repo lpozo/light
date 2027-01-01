@@ -29,7 +29,6 @@ fn app_with(has_providers: bool) -> (App, Receiver<Action>, Sender<UiMsg>) {
         skills_enabled: BTreeSet::new(),
         has_providers,
         providers_path: "/no/such/providers.json".to_string(),
-        inline: false,
     };
     let cancel = Arc::new(AtomicBool::new(false));
     (
@@ -311,34 +310,6 @@ fn search_without_matches_says_so() {
     press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
     type_text(&mut app, "zzz");
     assert!(app.search_hint().contains("no matches"));
-}
-
-#[test]
-fn only_finished_entries_are_flushed_to_the_scrollback() {
-    let (mut app, _requests, _events) = app();
-    let banner = app.entries.len();
-    app.push(Kind::User, "hello");
-    app.push(Kind::Assistant, "answer");
-    app.push(Kind::Streaming, "partial");
-    assert_eq!(app.flushable_end(), banner + 2);
-    app.finish_streaming();
-    assert_eq!(app.flushable_end(), banner + 3);
-    app.push(Kind::Tool { output: None }, "$ ls");
-    assert_eq!(app.flushable_end(), banner + 3);
-    app.push(Kind::Info, "next");
-    assert_eq!(app.flushable_end(), banner + 5);
-}
-
-#[test]
-fn inline_clearing_forgets_the_flushed_entries() {
-    let (mut app, _requests, _events) = app();
-    app.inline = true;
-    app.push(Kind::Info, "something");
-    app.flushed = app.entries.len();
-    app.clear_screen();
-    assert!(app.entries.is_empty());
-    assert_eq!(app.flushed, 0);
-    assert!(app.wipe);
 }
 
 #[test]

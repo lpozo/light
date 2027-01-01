@@ -40,23 +40,21 @@ impl App {
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Char('o') if ctrl => self.expand = !self.expand,
             KeyCode::Char('t') if ctrl => self.thinking = !self.thinking,
-            KeyCode::Char('f') if ctrl && !self.inline => self.search = Some(Search::default()),
+            KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
             KeyCode::Char('l') if ctrl => self.clear_screen(),
             KeyCode::Char(c) if !ctrl => self.insert(c),
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete(),
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.composer.len()),
-            KeyCode::Home if ctrl && !self.inline => self.scroll = self.view.get().max_scroll,
-            KeyCode::End if ctrl && !self.inline => self.scroll = 0,
+            KeyCode::Home if ctrl => self.scroll = self.view.get().max_scroll,
+            KeyCode::End if ctrl => self.scroll = 0,
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.composer.len(),
             KeyCode::Up => self.history_prev(),
             KeyCode::Down => self.history_next(),
-            KeyCode::PageUp if !self.inline => self.scroll_up(self.page()),
-            KeyCode::PageDown if !self.inline => {
-                self.scroll = self.scroll.saturating_sub(self.page())
-            }
+            KeyCode::PageUp => self.scroll_up(self.page()),
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(self.page()),
             _ => {}
         }
     }
