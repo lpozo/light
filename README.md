@@ -71,7 +71,7 @@ These are off at startup, so the model's context stays small.
 
 Disabling takes effect without restarting. An MCP process that is already running stays alive until Light exits.
 
-## Commands
+## Slash Commands
 
 | Command | Description |
 | --- | --- |
