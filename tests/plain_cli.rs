@@ -36,6 +36,7 @@ impl Home {
         let mut child = Command::new(env!("CARGO_BIN_EXE_light"))
             .arg("--plain")
             .env("HOME", &self.dir)
+            .env("APPDATA", &self.dir)
             .env("TMPDIR", &self.dir)
             .env("LIGHT_PROVIDERS_CONFIG", &providers)
             .env("LIGHT_MCP_CONFIG", self.dir.join("mcp.json"))

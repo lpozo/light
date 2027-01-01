@@ -22,7 +22,27 @@ Light starts small. What the model sees on the first turn is fixed and short:
 
 Optional features cost nothing until you ask for them. A skill that is off adds no tokens to the prompt. An MCP server that has never been turned on is not launched, and none of its tools are sent to the model. `/skills off` and `/mcp off` remove skills and tools from the model's view without restarting Light; an MCP process that was already started stays alive until Light exits.
 
+## Install
+
+On macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/lpozo/light/releases/latest/download/light-installer.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/lpozo/light/releases/latest/download/light-installer.ps1 | iex"
+```
+
+Prebuilt binaries are published for macOS (Apple Silicon and Intel), Linux (x86_64 and arm64), and Windows (x86_64). Until the first release is published, build from source with `cargo run`.
+
+On Windows, the `bash` tool needs [Git for Windows](https://gitforwindows.org) (Git Bash). Light looks for it in the default install folders, not for the `bash.exe` that starts WSL, and reports a message if it is missing.
+
 ## Usage
+
+With the installed binary, run `light` instead of `cargo run`; the options are the same.
 
 ```sh
 cargo run                       # start the terminal interface (TUI)
@@ -69,10 +89,10 @@ On startup it uses the last provider and model you selected, saved in `~/.config
 | `LIGHT_CTX_LIMIT` | `200000` | Context window size in tokens, for the budget percentage. |
 | `LIGHT_MCP_CONFIG` | `~/.config/light/mcp.json` | Path to the MCP servers config file. |
 | `LIGHT_SKILLS_DIRS` | `~/.agents/skills` | Global skill directories, separated like `PATH` (`:` on Unix, `;` on Windows). Local ones (`./.agents/skills`) are unchanged. |
+| `LIGHT_TUI` | `fullscreen` | TUI mode: `fullscreen` (alternate screen, with its own scroll) or `inline` (drawn at the bottom, conversation stays in the terminal scrollback). |
 | `LIGHT_WEB_CONFIG` | `~/.config/light/web.json` | Path to the web tools config file. |
 
-On Windows, configuration and conversations live in `%APPDATA%\light` instead of `~/.config/light` and `~/.local/share/light`. The `bash` tool needs Git Bash on the `PATH`.
-| `LIGHT_TUI` | `fullscreen` | TUI mode: `fullscreen` (alternate screen, with its own scroll) or `inline` (drawn at the bottom, conversation stays in the terminal scrollback). |
+On Windows, configuration and conversations live in `%APPDATA%\light` instead of `~/.config/light` and `~/.local/share/light`.
 
 ### Interface
 
@@ -107,7 +127,7 @@ Tool output is shown collapsed (five lines) until you press `Ctrl+O`.
 
 If the model sends its reasoning (in the `reasoning` / `reasoning_content` stream field, or inside `<think>` tags in the content), it appears as a collapsed line "reasoning · N lines"; `Ctrl+T` expands it. Reasoning is not saved in the conversation and does not appear in `--plain`. With `LIGHT_TUI=inline` it is written to the scrollback when finished, so `Ctrl+T` only affects what has not been written yet.
 
-You can copy text from the transcript by dragging the mouse over it: releasing the button copies it to the clipboard (`pbcopy` on macOS, `wl-copy` or `xclip` on Linux). Lines wrapped by the terminal width are joined when copied, so a command comes out intact. Because Light captures the mouse in fullscreen, native terminal selection does not work there; it does work with `LIGHT_TUI=inline`.
+You can copy text from the transcript by dragging the mouse over it: releasing the button copies it to the clipboard (`pbcopy` on macOS, `wl-copy` or `xclip` on Linux, PowerShell's `Set-Clipboard` on Windows). Lines wrapped by the terminal width are joined when copied, so a command comes out intact. Because Light captures the mouse in fullscreen, native terminal selection does not work there; it does work with `LIGHT_TUI=inline`.
 
 Commands:
 
@@ -226,13 +246,13 @@ The cost comes from the `usage.cost` field returned by OpenRouter; with Ollama t
 
 ### Sessions
 
-Each run creates a directory in the system temp directory (`light-<pid>-<time>-<counter>`), with `state.json`, `ops.jsonl`, and `bin/ctx`. The path is shown at the start of `--plain` and, in the TUI, when using `/new`. The directory is deleted on exit and when starting a new conversation with `/new`. The session is only the working state of a run; what persists between runs is conversations.
+Each run creates a directory in the system temp directory (`light-<pid>-<time>-<counter>`), with `state.json`, `ops.jsonl`, and `bin/ctx`. `bin/ctx` is a link to Light itself (a copy, `ctx.exe`, on Windows), so the model runs `ctx` without any script. The path is shown at the start of `--plain` and, in the TUI, when using `/new`. The directory is deleted on exit and when starting a new conversation with `/new`. The session is only the working state of a run; what persists between runs is conversations.
 
 ### Conversations
 
 Each conversation is saved in `~/.local/share/light/conversations/<id>.jsonl`, one event per line and append-only: user messages, assistant replies, tool outputs, `ctx` changes (drop and summarize), compaction, `/clear`, and the budget (spend and elapsed time) at the end of each turn. Since everything is saved, a `ctx drop` deletes nothing from the file: it only changes what the model sees.
 
-- The directory has permissions `0700` and files `0600`, because they contain what you typed and command outputs (which may include sensitive data).
+- On Unix the directory has permissions `0700` and files `0600`, because they contain what you typed and command outputs (which may include sensitive data). On Windows they get the default permissions of `%APPDATA%`.
 - A conversation is created with its first message; no file is created for an empty session.
 - `/resume` rebuilds the context by replaying the file, so the model remembers the conversation, even after Light is closed. Accumulated elapsed time and spend are restored.
 - Changes are written at the end of each turn, on compaction, and on `/clear`. If Light is closed mid-turn, that turn is lost.
@@ -264,7 +284,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
-The `mcp.rs` tests need `python3` in the PATH.
+The `mcp.rs` tests need `python3` in the PATH (`python` on Windows).
 
 The pre-commit hook in `.githooks/pre-commit` runs `cargo fmt --check`, `cargo clippy` (with `unsafe_code` forbidden), and `cargo deny check` (advisories, licenses, bans, sources). It needs `cargo-deny`, and it runs only once per clone:
 
@@ -283,11 +303,16 @@ rustup component add llvm-tools-preview
 cargo llvm-cov --summary-only --fail-under-lines 90
 ```
 
-The integration tests in `tests/` run the binary in `--plain` mode against a local stand-in for the API. They use a temporary `HOME`, so they never read or write your configuration.
+The integration tests in `tests/` run the binary in `--plain` mode against a local stand-in for the API. They use a temporary `HOME` and `APPDATA`, so they never read or write your configuration.
+
+Continuous integration (`.github/workflows/ci.yml`) runs `cargo fmt --check`, clippy, and the tests on Ubuntu, macOS, and Windows. It also runs `cargo deny` and the coverage gate on Ubuntu.
+
+Releases are built by cargo-dist from `dist-workspace.toml`, and `.github/workflows/release.yml` is generated from it; do not edit that file by hand, run `dist generate` instead. Pushing a tag that matches the version in `Cargo.toml`, such as `v0.1.0`, builds the binaries and publishes them with the installers. `dist plan` shows what a release would contain without building it.
 
 ## Limitations
 
 - No sandbox: commands run with the user's permissions. Keep confirmation on.
+- On Windows, commands run through Git Bash, so they use its shell syntax and Unix tools, not PowerShell or cmd.
 - Saved conversations cannot be deleted from within Light: remove the files in `~/.local/share/light/conversations/` by hand.
 - Token counting is an approximation.
 - Cancelling (`Esc`) cuts the stream, kills the running `bash` command, and prevents further steps. It cannot interrupt an MCP or web tool call already sent: that call finishes (web calls time out after 20s) and then the turn stops. The message and completed steps are kept, and the model is told the turn was cancelled.
