@@ -1,11 +1,18 @@
 # Light
 
+[![CI](https://github.com/lpozo/light/actions/workflows/ci.yml/badge.svg)](https://github.com/lpozo/light/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
+
 A minimal personal assistant harness for the terminal, written in Rust.
 
 - **Lazy.** Starts with a short system prompt, your memory, and one tool: `bash`. Skills, MCP servers, and web tools stay off until you enable them.
 - **Self-managed context.** The model trims its own history with the `ctx` command.
 - **Visible budget.** Every turn shows elapsed time, cost in USD, and context usage.
 - **Any OpenAI-compatible API.** OpenRouter, Ollama, and others.
+
+![Light welcome screen](docs/screenshot.png)
 
 ## Install
 
