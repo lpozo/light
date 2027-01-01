@@ -190,15 +190,6 @@ fn a_malformed_mcp_file_is_a_warning_and_the_session_starts() {
 }
 
 #[test]
-fn an_unknown_tui_mode_is_reported_and_falls_back() {
-    let home = Home::new("bad-tui");
-    let output = home.run_with_env(None, "/exit\n", &[("LIGHT_TUI", "sideways")]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success());
-    assert!(stderr.contains("LIGHT_TUI must be"), "{stderr}");
-}
-
-#[test]
 fn end_of_input_ends_the_session_and_blank_lines_are_skipped() {
     let home = Home::new("eof");
     let (base_url, _bodies) = mock_llm("Hello from the mock");

@@ -88,43 +88,6 @@ pub(super) fn push_text(rows: &mut Vec<Row>, prefix: &str, text: &str, width: us
 }
 
 impl App {
-    pub(super) fn is_done(&self, index: usize) -> bool {
-        match self.entries[index].kind {
-            Kind::Streaming => false,
-            Kind::Thinking => index + 1 < self.entries.len(),
-            Kind::Tool { output: None } => index + 1 < self.entries.len(),
-            _ => true,
-        }
-    }
-
-    pub(super) fn flushable_end(&self) -> usize {
-        let mut end = self.flushed;
-        while end < self.entries.len() && self.is_done(end) {
-            end += 1;
-        }
-        end
-    }
-
-    pub(super) fn flush(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
-        let end = self.flushable_end();
-        if end == self.flushed {
-            return Ok(());
-        }
-        let width = terminal.size()?.width as usize;
-        let lines: Vec<Line<'static>> = self
-            .entry_rows(&self.entries[self.flushed..end], width)
-            .into_iter()
-            .map(|row| row.line)
-            .collect();
-        self.flushed = end;
-        for chunk in lines.chunks(FLUSH_ROWS) {
-            terminal.insert_before(chunk.len() as u16, |buf| {
-                Paragraph::new(chunk.to_vec()).render(buf.area, buf)
-            })?;
-        }
-        Ok(())
-    }
-
     pub(super) fn line_count(&self) -> usize {
         let width = self.view.get().width;
         if width == 0 {
@@ -188,7 +151,7 @@ impl App {
     }
 
     pub(super) fn transcript_lines(&self, width: usize) -> Vec<Row> {
-        self.entry_rows(&self.entries[self.flushed..], width)
+        self.entry_rows(&self.entries, width)
     }
 
     pub(super) fn entry_rows(&self, entries: &[Entry], width: usize) -> Vec<Row> {

@@ -31,7 +31,6 @@ pub(super) fn centered(area: Rect, width: u16, height: u16) -> Rect {
 impl App {
     pub(super) fn render(&self, frame: &mut Frame) {
         let area = frame.area();
-        self.viewport_top.set(area.y);
         let composer_width = (area.width as usize).saturating_sub(2);
         let (rows, cursor_row, cursor_col) =
             layout_composer(&self.composer, self.cursor, composer_width);

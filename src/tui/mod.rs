@@ -9,20 +9,18 @@ use crate::provider_form::{FIELDS, HINTS, KEY_FIELD, ProviderForm};
 use crate::providers;
 use crate::skills::Skill;
 use crate::ui::{ChannelUi, Reply, UiMsg};
-use ratatui::backend::{Backend, ClearType};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
     KeyModifiers, MouseButton, MouseEventKind,
 };
-use ratatui::crossterm::terminal::disable_raw_mode;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
-use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,10 +55,6 @@ const PREVIEW_LINES: usize = 5;
 
 const WHEEL_LINES: usize = 3;
 
-const VIEWPORT_HEIGHT: u16 = 14;
-
-const FLUSH_ROWS: usize = 256;
-
 const MAX_COMPOSER_ROWS: usize = 6;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -69,11 +63,11 @@ const SHORTCUTS: &str = "Shortcuts:
   Enter                send the message
   Alt+Enter or Ctrl+J  new line
   ↑ / ↓                message history (single-line only)
-  PgUp / PgDn          scroll half a screen (fullscreen)
-  mouse wheel          scroll (fullscreen)
-  Ctrl+Home            go to the start of the transcript (fullscreen)
-  Ctrl+End             return to the end and follow output (fullscreen)
-  Ctrl+F               search the transcript (fullscreen)
+  PgUp / PgDn          scroll half a screen
+  mouse wheel          scroll
+  Ctrl+Home            go to the start of the transcript
+  Ctrl+End             return to the end and follow output
+  Ctrl+F               search the transcript
   Esc                  cancel the current turn
   Ctrl+O               expand or collapse tool output
   Ctrl+T               show or hide the model's reasoning
@@ -89,7 +83,6 @@ pub(super) struct Info {
     pub skills_enabled: BTreeSet<String>,
     pub has_providers: bool,
     pub providers_path: String,
-    pub inline: bool,
 }
 
 pub(super) enum Kind {
@@ -138,10 +131,6 @@ pub(super) struct App {
     view: Cell<View>,
     selection: Option<selection::Selection>,
     copy: fn(&str) -> Result<(), String>,
-    inline: bool,
-    flushed: usize,
-    wipe: bool,
-    viewport_top: Cell<u16>,
     expand: bool,
     thinking: bool,
     approval: Option<Approval>,
@@ -164,23 +153,8 @@ pub fn run(agent: Agent, info: Info) -> io::Result<()> {
     let cancel = agent.cancel_flag();
     let worker = spawn_worker(agent, requests_rx, events_tx);
 
-    let inline = info.inline;
     let mut app = App::new(info, requests_tx, events_rx, Arc::clone(&cancel));
     app.budget = budget;
-    if inline {
-        let mut terminal = ratatui::init_with_options(TerminalOptions {
-            viewport: Viewport::Inline(VIEWPORT_HEIGHT),
-        });
-        let result = app.run(&mut terminal);
-        let backend = terminal.backend_mut();
-        let _ = backend.set_cursor_position(Position::new(0, app.viewport_top.get()));
-        let _ = backend.clear_region(ClearType::AfterCursor);
-        let _ = io::stdout().flush();
-        let _ = disable_raw_mode();
-        let _ = terminal.show_cursor();
-        finish(app, &cancel, worker);
-        return result;
-    }
     let mut terminal = ratatui::init();
     let result = ratatui::crossterm::execute!(
         io::stdout(),
@@ -245,10 +219,6 @@ impl App {
             view: Cell::new(View::default()),
             selection: None,
             copy: clipboard::copy,
-            inline: info.inline,
-            flushed: 0,
-            wipe: false,
-            viewport_top: Cell::new(0),
             expand: false,
             thinking: false,
             approval: None,
@@ -294,14 +264,6 @@ impl App {
             self.drain_events();
             self.keep_position(before);
             self.tick = self.tick.wrapping_add(1);
-            if self.wipe {
-                self.wipe = false;
-                terminal.backend_mut().clear()?;
-                terminal.clear()?;
-            }
-            if self.inline {
-                self.flush(terminal)?;
-            }
             terminal.draw(|frame| self.render(frame))?;
             if event::poll(Duration::from_millis(100))? {
                 self.on_event(event::read()?);
@@ -463,7 +425,5 @@ impl App {
     pub(super) fn clear_screen(&mut self) {
         self.entries.clear();
         self.scroll = 0;
-        self.flushed = 0;
-        self.wipe = self.inline;
     }
 }
